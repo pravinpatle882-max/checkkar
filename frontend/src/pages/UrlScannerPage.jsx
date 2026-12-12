@@ -243,20 +243,24 @@ export default function UrlScannerPage() {
               <div className="flex flex-wrap items-center justify-center gap-2">
                 {result.verdict === "Phishing" || result.label === "phishing" ? (
                   <ShieldAlert className="h-5 w-5 text-rose-500" />
-                ) : (
+                ) : result.verdict_display === "Safe" ? (
                   <ShieldCheck className="h-5 w-5 text-emerald-500" />
+                ) : (
+                  <ShieldCheck className="h-5 w-5 text-sky-500" />
                 )}
-                {result.verdict && (
+                {(result.verdict_display || result.verdict) && (
                   <span
                     className={`rounded-full border px-3 py-0.5 text-sm font-bold tracking-wide ${
                       result.verdict === "Phishing"
                         ? "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-300"
                         : result.verdict === "Suspicious"
                           ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                          : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : result.verdict_display === "Safe"
+                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                     }`}
                   >
-                    {result.verdict}
+                    {result.verdict_display || result.verdict}
                   </span>
                 )}
                 <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -297,6 +301,10 @@ export default function UrlScannerPage() {
               <div className="my-4">
                 <RiskGauge value={result.risk_percentage} label="Final Risk" mode="risk" size={156} />
               </div>
+
+              <p className="mb-3 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                This is a prediction, not a guarantee
+              </p>
 
               <div className="w-full space-y-2 text-xs text-slate-500 dark:text-slate-400">
                 {result.ml_probability !== undefined && (

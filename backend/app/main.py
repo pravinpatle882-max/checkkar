@@ -52,7 +52,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -75,11 +75,13 @@ app.include_router(feedback_router.router)
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
-    """Report overall API health and whether each ML model loaded successfully."""
+    """Report overall API health, loaded ML models, and local phishing feed status."""
     models_loaded = registry.status_map()
     overall = "healthy" if all(models_loaded.values()) else "degraded"
     return HealthResponse(
         status=overall,
         environment=settings.environment,
         models_loaded=models_loaded,
+        threat_feed_loaded=threat_intel_service.feed_available,
+        threat_feed_count=len(threat_intel_service.exact_urls),
     )

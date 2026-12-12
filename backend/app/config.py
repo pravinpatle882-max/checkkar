@@ -31,10 +31,11 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.0-flash"
     gemini_timeout_seconds: float = 8.0
 
-    # Phase 1 Threat Intel & Domain Age external lookups (default off in development)
+    # Phase 1 / 1c Threat Intel & Domain Age external lookups (default off in development)
     external_lookups: str = "off"
     google_safe_browsing_api_key: str = ""
     enable_external_intel: bool = True
+    enable_crt_sh: bool = False
     external_lookup_timeout_seconds: float = 2.0
     domain_cache_ttl_hours: int = 24
 

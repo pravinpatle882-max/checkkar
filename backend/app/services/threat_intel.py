@@ -20,6 +20,7 @@ import httpx
 
 from app.config import DATA_DIR, get_settings
 from ml.feature_extractors import (
+    FREE_SUBDOMAIN_PLATFORM_SUFFIXES,
     HANDWRITTEN_TRUSTED_DOMAINS,
     TRUSTED_SUFFIXES,
     URL_SHORTENERS,
@@ -34,31 +35,13 @@ SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 # Shared hosting, cloud buckets, and SaaS form/site hosts must only match by exact URL,
 # never by registered domain (otherwise one abusive link would block legitimate tenants).
-SHARED_HOSTING_DOMAINS = {
-    "appspot.com",
+SHARED_HOSTING_DOMAINS = FREE_SUBDOMAIN_PLATFORM_SUFFIXES | {
     "amazonaws.com",
-    "azurewebsites.net",
-    "blogspot.com",
-    "duckdns.org",
-    "firebaseapp.com",
-    "github.io",
-    "gitlab.io",
     "google.com",
     "googleapis.com",
     "googleusercontent.com",
-    "herokuapp.com",
     "live.com",
-    "netlify.app",
-    "ngrok.io",
-    "ngrok-free.app",
-    "pages.dev",
     "sharepoint.com",
-    "vercel.app",
-    "web.app",
-    "weebly.com",
-    "wixsite.com",
-    "wordpress.com",
-    "workers.dev",
 }
 
 

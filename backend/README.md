@@ -3,7 +3,7 @@
 Explainable Multi-Layer AI-Powered Cyber Threat Detection and Intelligence Platform.
 
 ## Features
-- **Layer 1 — Phishing URL Detection (Calibrated HistGradientBoosting + Hybrid Rules):** Extracts 24 static lexical/entropy/Tranco features (never fetches/visits URLs), applies strict registered-domain typosquatting & brand-abuse rules, optionally enriches via local OpenPhish/PhishTank feed + bounded 2s parallel RDAP/`crt.sh`/Safe Browsing (`EXTERNAL_LOOKUPS=on|off`, default `off`), and explains every scan via local top-5 feature contributions.
+- **Layer 1 — Phishing URL Detection (Calibrated HistGradientBoosting + Hybrid Rules):** Extracts 24 static lexical/entropy/Tranco features (never fetches/visits URLs), isolates free-platform subdomains (`pages.dev`, `vercel.app`, `github.io`, `webflow.io`, `framer.app`, etc.) with Tranco tenant-subdomain override, enriches optionally via local OpenPhish/PhishTank feed + direct IANA RDAP bootstrap (`iana_rdap_dns.json`, per-host rate limiting, backoff retries, `2s` budget, `EXTERNAL_LOOKUPS=on|off` default `off`), and emits `verdict_display` (`"No threat detected (unverified)"` for unverified clean sites vs `"Safe"` strictly for trusted lists).
 - **Layer 2 — Suspicious Login Detection (Isolation Forest + Rules):** Evaluates time, failed bursts, new device/country, travel distance, and frequency into a 0–100 risk score with human-readable reasons.
 - **Layer 3 — Network Log Threat Analyzer (Random Forest + Behavioral Aggregation):** Parses uploaded CSV logs (`timestamp, src_ip, dst_ip, dst_port, protocol, bytes, duration, flags`) and detects port scans, traffic spikes, repeated attempts, and unusual ports.
 - **Stage 2 Intelligence & SOC Platform:**
@@ -32,7 +32,11 @@ python -m ml.prepare_real_dataset
 
 # 3b. Train Phishing URL classifier & evaluate honestly (300 unknown-legit + 200 OpenPhish URLs)
 python -m ml.train_phishing_model
-python -m ml.evaluate_honest
+python -m ml.evaluate_honest --external off
+python -m ml.evaluate_honest --external on --audit-rdap
+
+# Optional: download fresh unseen dated OpenPhish evaluation snapshot
+python -m ml.fetch_fresh_eval
 
 # Or run the scheduled full feed + feedback retrain pipeline
 python -m ml.retrain

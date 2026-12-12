@@ -44,11 +44,13 @@ def _validate_optional_user_id(value: Optional[str]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 class HealthResponse(BaseModel):
-    """Health check response indicating overall status and loaded models."""
+    """Health check response indicating overall status, loaded models, and feed availability."""
 
     status: Literal["healthy", "degraded"]
     environment: str
     models_loaded: Dict[str, bool]
+    threat_feed_loaded: bool = False
+    threat_feed_count: int = 0
 
 
 class AuthRegisterRequest(BaseModel):
@@ -164,6 +166,7 @@ class UrlScanResponse(BaseModel):
     url: str
     label: Literal["phishing", "legitimate"]
     verdict: Literal["Safe", "Suspicious", "Phishing"]
+    verdict_display: str
     risk_percentage: float = Field(..., ge=0.0, le=100.0)
     ml_probability: float = Field(..., ge=0.0, le=100.0)
     rule_signals: List[str]

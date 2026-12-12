@@ -2,18 +2,18 @@
   "model_key": "phishing",
   "model_name": "Phishing URL Detector",
   "algorithm": "Calibrated HistGradientBoosting + Hybrid Rules",
-  "accuracy": 0.9367,
-  "precision": 0.9391,
-  "recall": 0.9339,
-  "f1_score": 0.9365,
+  "accuracy": 0.937,
+  "precision": 0.9388,
+  "recall": 0.935,
+  "f1_score": 0.9369,
   "confusion_matrix": [
     [
-      14092,
-      908
+      14086,
+      914
     ],
     [
-      992,
-      14008
+      975,
+      14025
     ]
   ],
   "class_labels": [
@@ -22,24 +22,24 @@
   ],
   "confusion_matrix_image": "/metrics/phishing_confusion_matrix.png",
   "test_samples": 30000,
-  "trained_at": "2026-12-12T03:34:24.443196+00:00",
+  "trained_at": "2026-12-12T09:18:29.299885+00:00",
   "dataset_rows": 150000,
   "feature_count": 24,
   "dataset_source": "phishing_urls.csv",
   "model_comparison": {
     "random_forest": {
       "model": "Calibrated Random Forest",
-      "accuracy": 0.9313,
-      "precision": 0.931,
+      "accuracy": 0.9314,
+      "precision": 0.9313,
       "recall": 0.9315,
-      "f1_score": 0.9313
+      "f1_score": 0.9314
     },
     "hist_gradient_boosting": {
       "model": "Calibrated HistGradientBoosting",
-      "accuracy": 0.9367,
-      "precision": 0.9391,
-      "recall": 0.9339,
-      "f1_score": 0.9365
+      "accuracy": 0.937,
+      "precision": 0.9388,
+      "recall": 0.935,
+      "f1_score": 0.9369
     }
   }
 }

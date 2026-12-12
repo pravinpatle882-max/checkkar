@@ -237,6 +237,153 @@ PUBLIC_SECOND_LEVEL_TLDS = {
     "co.nz", "co.za", "co.kr", "com.br", "com.mx", "com.sg", "com.tr", "com.cn", "com.hk",
 }
 
+# Free subdomain / Public Suffix List "private domains" platforms & site builders:
+# Each subdomain (<tenant>.<platform>) is an independent untrusted site, not owned by the platform.
+FREE_SUBDOMAIN_PLATFORM_SUFFIXES = {
+    "pages.dev",
+    "vercel.app",
+    "github.io",
+    "gitlab.io",
+    "bitbucket.io",
+    "codeberg.page",
+    "srht.site",
+    "netlify.app",
+    "workers.dev",
+    "web.app",
+    "firebaseapp.com",
+    "herokuapp.com",
+    "blogspot.com",
+    "wixsite.com",
+    "weebly.com",
+    "weeblysite.com",
+    "webflow.io",
+    "framer.app",
+    "framer.website",
+    "square.site",
+    "wasmer.app",
+    "godaddysites.com",
+    "craftum.io",
+    "azurefd.net",
+    "azurewebsites.net",
+    "blob.core.windows.net",
+    "b-cdn.net",
+    "cloudfront.net",
+    "s3.amazonaws.com",
+    "compute.amazonaws.com",
+    "execute-api.amazonaws.com",
+    "storage.googleapis.com",
+    "appspot.com",
+    "run.app",
+    "cloudfunctions.net",
+    "r2.dev",
+    "eu.cc",
+    "trycloudflare.com",
+    "duckdns.org",
+    "ngrok.io",
+    "ngrok.app",
+    "ngrok-free.app",
+    "localtunnel.me",
+    "serveo.net",
+    "onrender.com",
+    "render.com",
+    "fly.dev",
+    "glitch.me",
+    "000webhostapp.com",
+    "wordpress.com",
+    "tumblr.com",
+    "myshopify.com",
+    "carrd.co",
+    "notion.site",
+    "gitbook.io",
+    "readthedocs.io",
+    "pantheonsite.io",
+    "wpenginepowered.com",
+    "my.canva.site",
+    "strikingly.com",
+    "jimdofree.com",
+    "brizy.site",
+    "dorik.io",
+    "softr.app",
+    "bubbleapps.io",
+    "typedream.app",
+    "subscribepage.io",
+    "ck.page",
+    "beehiiv.com",
+    "ghost.io",
+    "substack.com",
+    "medium.com",
+    "up.railway.app",
+    "railway.app",
+    "zeabur.app",
+    "koyeb.app",
+    "hf.space",
+    "streamlit.app",
+    "gradio.live",
+    "pythonanywhere.com",
+    "surge.sh",
+    "repl.co",
+    "replit.app",
+    "ddns.net",
+    "ddnsfree.com",
+    "no-ip.org",
+    "hopto.org",
+    "zapto.org",
+    "uk.to",
+    "us.to",
+    "eu.org",
+    "za.org",
+    "co.vu",
+    "cn.com",
+    "us.com",
+    "uk.com",
+}
+
+STANDARD_FIRST_PARTY_SUBDOMAINS = {
+    "www",
+    "m",
+    "mobile",
+    "en",
+    "en-us",
+    "docs",
+    "doc",
+    "mail",
+    "webmail",
+    "accounts",
+    "account",
+    "login",
+    "signin",
+    "auth",
+    "sso",
+    "idp",
+    "support",
+    "help",
+    "shop",
+    "store",
+    "blog",
+    "news",
+    "status",
+    "api",
+    "cdn",
+    "static",
+    "portal",
+    "app",
+    "dashboard",
+    "console",
+    "checkout",
+    "pay",
+    "billing",
+    "download",
+    "downloads",
+    "releases",
+    "forum",
+    "community",
+    "wiki",
+    "search",
+    "drive",
+    "calendar",
+    "meet",
+}
+
 SPECIAL_CHARS_PATTERN = re.compile(r"[?=&%_~!$*+,;#]")
 TOKEN_SPLIT_PATTERN = re.compile(r"[.\-/_?=&:@]+")
 IPV4_REGEX = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
@@ -296,14 +443,32 @@ URL_FEATURE_LABELS: Dict[str, str] = {
 }
 
 
+def _match_free_platform_suffix(parts: List[str]) -> Optional[Tuple[str, str]]:
+    """If `parts` is a non-www subdomain on a free hosting platform, return `(tenant_domain, platform_suffix)`."""
+    if len(parts) < 3:
+        return None
+    for suffix_len in (4, 3, 2):
+        if len(parts) > suffix_len:
+            candidate_suffix = ".".join(parts[-suffix_len:])
+            if candidate_suffix in FREE_SUBDOMAIN_PLATFORM_SUFFIXES:
+                owner_label = parts[-(suffix_len + 1)]
+                if owner_label == "www" and len(parts) == suffix_len + 1:
+                    return None
+                return f"{owner_label}.{candidate_suffix}", candidate_suffix
+    return None
+
+
 def get_registered_domain(hostname: str) -> str:
-    """Extract registered domain offline (e.g., accounts.google.com -> google.com, www.sbi.co.in -> sbi.co.in)."""
+    """Extract registered domain offline, treating free-platform subdomains as distinct owners."""
     host = hostname.strip(".").lower()
     if not host or "." not in host:
         return host
     if _is_ip_hostname(host):
         return host
     parts = [p for p in host.split(".") if p]
+    platform_match = _match_free_platform_suffix(parts)
+    if platform_match is not None:
+        return platform_match[0]
     if len(parts) <= 2:
         return ".".join(parts)
     last_two = f"{parts[-2]}.{parts[-1]}"
@@ -501,6 +666,11 @@ def extract_url_features_with_context(url: str) -> Tuple[Dict[str, float], Dict[
         hostname = parsed.netloc.split("@")[-1].split(":")[0].lower()
 
     is_ip = _is_ip_hostname(hostname)
+    host_parts = [p for p in hostname.split(".") if p]
+    platform_match = None if is_ip else _match_free_platform_suffix(host_parts)
+    is_free_platform = platform_match is not None
+    free_platform_suffix = platform_match[1] if platform_match else None
+
     reg_domain = get_registered_domain(hostname)
     reg_sld = _split_domain_sld(reg_domain)
 
@@ -527,33 +697,59 @@ def extract_url_features_with_context(url: str) -> Tuple[Dict[str, float], Dict[
     is_shortener = 1.0 if (hostname in URL_SHORTENERS or reg_domain in URL_SHORTENERS) else 0.0
 
     trusted_set, _ = load_trusted_domains()
-    in_trusted_set = (not is_ip) and (reg_domain in trusted_set)
-    in_trusted_suffix = (not is_ip) and any(reg_domain.endswith(suf) for suf in TRUSTED_SUFFIXES)
+    # Free-platform subdomains (e.g., foo.pages.dev) must NEVER inherit platform root trust
+    in_trusted_set = (not is_ip) and (not is_free_platform) and (reg_domain in trusted_set)
+    in_trusted_suffix = (not is_ip) and (not is_free_platform) and any(
+        reg_domain.endswith(suf) for suf in TRUSTED_SUFFIXES
+    )
     is_trusted = 1.0 if (in_trusted_set or in_trusted_suffix) else 0.0
 
     trust_source = None
-    if reg_domain in HANDWRITTEN_TRUSTED_DOMAINS:
-        trust_source = f"Trusted bank/gov allowlist: {reg_domain}"
-    elif in_trusted_suffix:
-        matched_suf = next(suf for suf in TRUSTED_SUFFIXES if reg_domain.endswith(suf))
-        trust_source = f"Trusted institutional TLD ({matched_suf}): {reg_domain}"
-    elif in_trusted_set:
-        trust_source = f"Trusted domain (Tranco 100k): {reg_domain}"
+    trust_tier = "none"
+    if not is_free_platform:
+        if reg_domain in HANDWRITTEN_TRUSTED_DOMAINS:
+            trust_tier = "allowlist"
+            trust_source = f"Trusted bank/gov allowlist: {reg_domain}"
+        elif in_trusted_suffix:
+            trust_tier = "institutional_tld"
+            matched_suf = next(suf for suf in TRUSTED_SUFFIXES if reg_domain.endswith(suf))
+            trust_source = f"Trusted institutional TLD ({matched_suf}): {reg_domain}"
+        elif in_trusted_set:
+            trust_tier = "tranco"
+            trust_source = f"Trusted domain (Tranco 100k): {reg_domain}"
+
+    has_tenant_subdomain = False
+    if subdomain_part:
+        first_sub_label = subdomain_part.split(".")[0].lower()
+        if first_sub_label not in STANDARD_FIRST_PARTY_SUBDOMAINS and len(first_sub_label) != 2:
+            has_tenant_subdomain = True
 
     # Brand keyword outside registered domain (use token boundaries for short brands <= 4 chars)
     outside_reg_text = f"{subdomain_part}/{path_str}?{query_str}".lower()
     matched_brand: Optional[str] = None
     for brand in PROTECTED_BRANDS:
-        if brand in reg_domain:
+        if not is_free_platform and brand in reg_domain:
             continue
+        if is_free_platform and free_platform_suffix and brand in free_platform_suffix:
+            continue
+        search_space = f"{reg_sld}/{outside_reg_text}" if is_free_platform else outside_reg_text
         if len(brand) <= 4:
-            if re.search(rf"(?<![a-z0-9]){re.escape(brand)}(?![a-z0-9])", outside_reg_text):
+            if re.search(rf"(?<![a-z0-9]){re.escape(brand)}(?![a-z0-9])", search_space):
                 matched_brand = brand
                 break
-        elif brand in outside_reg_text:
+        elif brand in search_space:
             matched_brand = brand
             break
     brand_in_sub_or_path = 1.0 if matched_brand else 0.0
+
+    platform_search_text = f"{reg_sld}/{outside_reg_text}".lower() if is_free_platform else ""
+    platform_has_brand_or_keyword = bool(
+        is_free_platform
+        and (
+            matched_brand is not None
+            or any(kw in platform_search_text for kw in SUSPICIOUS_KEYWORDS)
+        )
+    )
 
     min_edit_dist, nearest_top = find_nearest_curated_brand(reg_domain, is_ip)
 
@@ -595,6 +791,11 @@ def extract_url_features_with_context(url: str) -> Tuple[Dict[str, float], Dict[
         "nearest_top_domain": nearest_top,
         "matched_brand": matched_brand,
         "trust_source": trust_source,
+        "trust_tier": trust_tier,
+        "has_tenant_subdomain": has_tenant_subdomain,
+        "is_free_platform": is_free_platform,
+        "free_platform_suffix": free_platform_suffix,
+        "platform_has_brand_or_keyword": platform_has_brand_or_keyword,
     }
     return features, context
 

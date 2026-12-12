@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Bot, Database, LogOut, Moon, RefreshCw, Sun, Trash2, User } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertTriangle, Bot, CheckCircle2, Database, LogOut, Moon, RefreshCw, Sun, Trash2, User } from "lucide-react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
@@ -14,6 +14,20 @@ export default function SettingsPage() {
   const [resetting, setResetting] = useState(false);
   const [reloadingDemo, setReloadingDemo] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [healthInfo, setHealthInfo] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .health()
+      .then((res) => {
+        if (active) setHealthInfo(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -59,6 +73,39 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      {/* Local Threat Feed Status Banner */}
+      {healthInfo && !healthInfo.threat_feed_loaded && (
+        <div className="glass-card border-amber-500/40 bg-amber-500/10 p-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+            <div className="text-sm">
+              <div className="font-semibold text-amber-700 dark:text-amber-300">
+                Threat feed not loaded: detection is limited to ML and rules
+              </div>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Place a real OpenPhish or PhishTank URL list in{" "}
+                <code className="font-mono-num rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-amber-300">
+                  backend/ml/data/known_phishing_urls.txt
+                </code>{" "}
+                and restart the backend (see <code className="font-mono-num">README.md</code> for download commands and usage terms).
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {healthInfo && healthInfo.threat_feed_loaded && (
+        <div className="glass-card border-emerald-500/30 bg-emerald-500/5 px-4 py-3">
+          <div className="flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            <span>
+              Local phishing threat feed active (
+              <span className="font-mono-num font-semibold">{healthInfo.threat_feed_count}</span> URLs loaded in memory).
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Analyst Profile */}
       <div className="glass-card p-6">
         <div className="mb-4 flex items-center gap-2.5">

@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 # Shared daemon thread pool so request paths NEVER block past the 2-second overall budget.
 _EXTERNAL_POOL = concurrent.futures.ThreadPoolExecutor(
-    max_workers=8,
+    max_workers=32,
     thread_name_prefix="intel-lookup",
 )
 
@@ -114,14 +114,47 @@ def apply_hybrid_url_rules(
     )
     is_lookalike = is_typosquat or has_brand_abuse or has_ip or has_at or is_punycode
 
-    # (a) Strong reduction for verified Tranco top-100k / allowlist / .gov.in / .ac.in / .edu domains
-    if features["is_trusted_domain"] == 1.0 and not is_lookalike and not is_shortener:
+    is_free_platform = bool(context.get("is_free_platform"))
+    platform_has_brand_or_kw = bool(context.get("platform_has_brand_or_keyword"))
+    trust_tier = str(context.get("trust_tier") or "none")
+    has_tenant_subdomain = bool(context.get("has_tenant_subdomain"))
+
+    # Tranco-only domains with tenant-style subdomains & ML >= 85% must NOT get trusted reduction
+    is_tranco_tenant_override = (
+        features["is_trusted_domain"] == 1.0
+        and trust_tier == "tranco"
+        and has_tenant_subdomain
+        and ml_probability_pct >= 85.0
+        and not is_shortener
+    )
+    allow_trusted_reduction = (
+        features["is_trusted_domain"] == 1.0
+        and not is_lookalike
+        and not is_shortener
+        and not is_free_platform
+        and not is_tranco_tenant_override
+    )
+
+    # (a) Strong reduction ONLY for verified Tranco top-100k / allowlist / .gov.in / .ac.in / .edu domains
+    if allow_trusted_reduction:
         risk = min(15.0, risk * 0.25)
         signals.append(str(trust_source or f"Trusted domain: {reg_domain}"))
 
-    # (b) Strong increases for typosquatting, brand abuse, evasion, and multi-hyphenated domains
+    if is_tranco_tenant_override:
+        risk = 69.0
+        signals.append("Hosted on a shared platform; ML score is high")
+
+    # (b) Strong increases for typosquatting, brand abuse, evasion, free platforms, and multi-hyphenated domains
     corroborating_rule_fired = False
     hard_deception_rule_fired = False
+
+    if is_free_platform:
+        signals.append("Hosted on a free subdomain platform (content cannot be judged from the URL)")
+        if platform_has_brand_or_kw or is_typosquat or has_brand_abuse or has_at or is_punycode:
+            risk = max(risk + 30.0, 56.0)
+            corroborating_rule_fired = True
+        elif ml_probability_pct >= 85.0:
+            risk = max(risk, 69.0)
 
     if is_typosquat:
         risk = max(risk + 44.0, 78.0)
@@ -193,16 +226,16 @@ def apply_hybrid_url_rules(
             signals.append(f"TLS certificate first issued less than 30 days ago ({earliest_cert_days}d)")
             corroborating_rule_fired = True
 
-    # (d) Corroboration Rule: ML-only or weak-signal hits on unknown domains cap at 69% (Suspicious),
+    # (d) Corroboration Rule: ML-only or weak-signal hits on unknown/shared-platform domains cap at 69% (Suspicious),
     #     while hard deception rules (typosquat, brand abuse, raw IP, '@', punycode) remain Phishing.
     if (
         risk > 70.0
         and not hard_deception_rule_fired
         and (not corroborating_rule_fired or ml_probability_pct < 50.0)
-        and features["is_trusted_domain"] == 0.0
+        and (features["is_trusted_domain"] == 0.0 or is_tranco_tenant_override)
     ):
         risk = 69.0
-        if not corroborating_rule_fired:
+        if not corroborating_rule_fired and not is_tranco_tenant_override:
             signals.append("Unknown domain, ML-only assessment")
 
     # (e) Threat Intelligence feed overrides (local OpenPhish/PhishTank feed / Google Safe Browsing)
@@ -276,6 +309,7 @@ def _persist_late_cache(kind: str, reg_domain: str, fut: concurrent.futures.Futu
 def _run_parallel_external_lookups(
     reg_domain: str,
     db: Optional[Session],
+    skip_rdap: bool = False,
 ) -> Tuple[Optional[int], Optional[int], bool, Optional[str], List[str]]:
     """Run uncached RDAP, crt.sh, and Safe Browsing in parallel with a 2-second overall budget."""
     settings = get_settings()
@@ -288,22 +322,25 @@ def _run_parallel_external_lookups(
     gsb_hit = False
     gsb_signal: Optional[str] = None
 
-    rdap_hit, cached_age = get_cached_rdap(reg_domain, db)
+    rdap_hit, cached_age = (False, None) if skip_rdap else get_cached_rdap(reg_domain, db)
     if rdap_hit:
         domain_age_days = cached_age
         data_sources.append("RDAP")
 
-    crt_hit, cached_cert = get_cached_crt(reg_domain, db)
-    if crt_hit:
-        earliest_cert_days = cached_cert
-        data_sources.append("crt.sh")
+    if not settings.enable_crt_sh:
+        crt_hit, cached_cert = True, None
+    else:
+        crt_hit, cached_cert = get_cached_crt(reg_domain, db)
+        if crt_hit:
+            earliest_cert_days = cached_cert
+            data_sources.append("crt.sh")
 
     budget = min(2.0, float(settings.external_lookup_timeout_seconds or 2.0))
     futures: Dict[concurrent.futures.Future, str] = {}
 
-    if not rdap_hit:
+    if not skip_rdap and not rdap_hit:
         futures[_EXTERNAL_POOL.submit(fetch_rdap_http, reg_domain, budget)] = "rdap"
-    if not crt_hit:
+    if settings.enable_crt_sh and not crt_hit:
         futures[_EXTERNAL_POOL.submit(fetch_crt_http, reg_domain, budget)] = "crt"
     if (settings.google_safe_browsing_api_key or "").strip():
         futures[_EXTERNAL_POOL.submit(check_google_safe_browsing, reg_domain, budget)] = "gsb"
@@ -392,7 +429,11 @@ def predict_url_with_bundle(
             gsb_hit,
             gsb_sig,
             ext_sources,
-        ) = _run_parallel_external_lookups(reg_domain, db)
+        ) = _run_parallel_external_lookups(
+            reg_domain,
+            db,
+            skip_rdap=bool(context.get("is_free_platform")),
+        )
         for ds in ext_sources:
             if ds not in data_sources:
                 data_sources.append(ds)
@@ -410,6 +451,21 @@ def predict_url_with_bundle(
     )
     label = "phishing" if risk_percentage >= 50.0 else "legitimate"
     verdict = risk_to_verdict(risk_percentage)
+    is_tranco_tenant_override = (
+        features["is_trusted_domain"] == 1.0
+        and context.get("trust_tier") == "tranco"
+        and bool(context.get("has_tenant_subdomain"))
+        and ml_probability >= 85.0
+        and features["is_url_shortener"] == 0.0
+    )
+    if verdict == "Safe":
+        verdict_display = (
+            "Safe"
+            if (features["is_trusted_domain"] == 1.0 and not is_tranco_tenant_override)
+            else "No threat detected (unverified)"
+        )
+    else:
+        verdict_display = verdict
     confidence = round(max(risk_percentage, 100.0 - risk_percentage), 2)
     severity = risk_to_severity(risk_percentage, is_threat=(label == "phishing"))
 
@@ -431,6 +487,7 @@ def predict_url_with_bundle(
         "url": url,
         "label": label,
         "verdict": verdict,
+        "verdict_display": verdict_display,
         "risk_percentage": risk_percentage,
         "ml_probability": ml_probability,
         "rule_signals": rule_signals,
@@ -479,6 +536,7 @@ def scan_url(
         url=url,
         label=res["label"],
         verdict=res["verdict"],
+        verdict_display=res["verdict_display"],
         risk_percentage=res["risk_percentage"],
         ml_probability=res["ml_probability"],
         rule_signals=res["rule_signals"],
