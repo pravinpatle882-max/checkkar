@@ -1,4 +1,4 @@
-"""CyberShield AI FastAPI application factory with Phase 2 production hardening."""
+"""CyberShield AI FastAPI application factory with Phase 3 production hardening & observability."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.config import METRICS_DIR, Settings, get_settings
-from app.database import init_db
-from app.logging_config import configure_logging
+from app.database import check_database_health, init_db
+from app.logging_config import configure_logging, init_sentry
 from app.rate_limit import limiter
 from app.routers import (
     auth_router,
@@ -56,31 +56,34 @@ def _apply_security_headers(response, path: str, is_production: bool) -> None:
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    """Configure sanitized structured logs, SQLite schema, ML bundles, and local phishing feed."""
+async def lifespan(application: FastAPI):
+    """Configure stdout JSON logs, Sentry, database schema/migrations, ML registry, and threat feed."""
+    cfg: Settings = getattr(application.state, "settings", None) or get_settings()
     configure_logging()
-    init_db()
+    init_sentry(cfg.sentry_dsn, environment=cfg.environment, traces_sample_rate=cfg.sentry_traces_sample_rate)
+    init_db(cfg)
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
-    registry.load_all()
+    registry.load_all(cfg)
     threat_intel_service.load_local_feed()
     yield
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
-    """Create and configure FastAPI application according to ENVIRONMENT (development|production)."""
+    """Create and configure FastAPI application with fail-fast production guards."""
     settings = settings_override or get_settings()
+    settings.validate_production_settings()
     is_prod = settings.is_production
 
     application = FastAPI(
         title=settings.app_name,
         description="Explainable Multi-Layer AI-Powered Cyber Threat Detection and Intelligence Platform",
-        version="2.0.0",
+        version="3.0.0",
         lifespan=lifespan,
         docs_url=None if is_prod else "/docs",
         redoc_url=None if is_prod else "/redoc",
         openapi_url=None if is_prod else "/openapi.json",
     )
-
+    application.state.settings = settings
     application.state.limiter = limiter
     application.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
@@ -109,6 +112,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     application.mount("/metrics", StaticFiles(directory=str(METRICS_DIR)), name="metrics")
 
     application.include_router(auth_router.router)
+    application.include_router(auth_router.admin_router)
     application.include_router(url_router.router)
     application.include_router(login_router.router)
     application.include_router(network_router.router)
@@ -124,13 +128,16 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @application.get("/health", response_model=HealthResponse, tags=["System"])
     def health_check() -> HealthResponse:
-        """Report overall API health, loaded ML models, and local phishing feed status."""
+        """Report API status, environment, active ML model versions, DB connectivity, and feed status."""
         models_loaded = registry.status_map()
-        overall = "healthy" if all(models_loaded.values()) else "degraded"
+        db_ok = check_database_health()
+        overall = "healthy" if (all(models_loaded.values()) and db_ok) else "degraded"
         return HealthResponse(
             status=overall,
             environment=settings.environment,
             models_loaded=models_loaded,
+            model_versions=registry.versions_map(),
+            database_connected=db_ok,
             threat_feed_loaded=threat_intel_service.feed_available,
             threat_feed_count=len(threat_intel_service.exact_urls),
         )

@@ -17,6 +17,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.services.model_loader import resolve_model_path
 from ml.eval_utils import evaluate_and_save
 from ml.feature_extractors import LOGIN_FEATURE_NAMES
 
@@ -70,7 +71,7 @@ def train_login_model(data_path: Path = DEFAULT_DATA_PATH) -> dict:
     y_pred = np.where(raw_pred == -1, 1, 0)
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    model_path = MODELS_DIR / "login_iforest.joblib"
+    model_path = resolve_model_path("suspicious_login")
     bundle = {
         "model": iforest,
         "scaler": scaler,

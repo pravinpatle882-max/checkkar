@@ -16,11 +16,12 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.config import get_settings
 from app.main import app
+from app.services.model_loader import resolve_model_path
 from app.services.threat_intel import ThreatIntelStore
 from app.services.url_service import apply_hybrid_url_rules, predict_url_with_bundle
 from ml.feature_extractors import extract_url_features_with_context
 
-MODEL_PATH = BACKEND_DIR / "ml" / "models" / "phishing_rf.joblib"
+MODEL_PATH = resolve_model_path("phishing_url")
 
 
 @pytest.fixture(scope="module")

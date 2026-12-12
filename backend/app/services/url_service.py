@@ -552,4 +552,5 @@ def scan_url(
         source_ip=source_ip,
         top_5_contributions=res["top_5_contributions"],
         extracted_features=res["extracted_features"],
+        model_version=registry.get_version("phishing_url"),
     )

@@ -239,6 +239,7 @@ def analyze_network_dataframe(
         flagged_source_ips=flagged_source_ips,
         flagged_rows=flagged_rows,
         rows=findings,
+        model_version=registry.get_version("network_log"),
     )
 
 

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://cybershield-backend.onrender.com/api/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://cybershield-backend.onrender.com/health"
+    },
+    {
+      "source": "/metrics/:path*",
+      "destination": "https://cybershield-backend.onrender.com/metrics/:path*"
+    },
+    {
+      "source": "/((?!api/|metrics/|assets/|health).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

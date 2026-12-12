@@ -41,9 +41,21 @@ class SMTPEmailProvider:
 
     def send(self, to_email: str, subject: str, body: str) -> None:
         settings = get_settings()
-        if not settings.smtp_host:
-            logger.warning("EMAIL_BACKEND=smtp configured without SMTP_HOST; falling back cleanly.")
-            return
+        missing = []
+        if not settings.smtp_host.strip():
+            missing.append("SMTP_HOST")
+        if not settings.smtp_user.strip():
+            missing.append("SMTP_USER")
+        if not settings.smtp_password.strip():
+            missing.append("SMTP_PASSWORD")
+        if not settings.smtp_from.strip():
+            missing.append("SMTP_FROM")
+        if missing:
+            raise RuntimeError(
+                "EMAIL_BACKEND=smtp is selected, but required SMTP settings are missing: "
+                + ", ".join(missing)
+            )
+
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = settings.smtp_from
@@ -51,16 +63,23 @@ class SMTPEmailProvider:
         msg.set_content(body)
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=8) as server:
             server.starttls()
-            if settings.smtp_user and settings.smtp_password:
-                server.login(settings.smtp_user, settings.smtp_password)
+            server.login(settings.smtp_user, settings.smtp_password)
             server.send_message(msg)
 
 
 def get_email_provider() -> EmailProvider:
     settings = get_settings()
-    if settings.email_backend.strip().lower() == "smtp" and settings.smtp_host:
+    backend = settings.email_backend.strip().lower()
+    if backend == "smtp":
+        if not settings.smtp_host.strip():
+            raise RuntimeError(
+                "EMAIL_BACKEND=smtp is configured without SMTP_HOST. "
+                "Configure SMTP_HOST/SMTP_USER/SMTP_PASSWORD/SMTP_FROM or enable ADMIN_APPROVAL_MODE=on."
+            )
         return SMTPEmailProvider()
-    return ConsoleEmailProvider()
+    if backend == "console":
+        return ConsoleEmailProvider()
+    raise ValueError(f"Unsupported EMAIL_BACKEND='{settings.email_backend}'. Use 'console' or 'smtp'.")
 
 
 def get_dev_outbox() -> List[Dict[str, str]]:

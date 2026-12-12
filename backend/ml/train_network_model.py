@@ -15,6 +15,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.services.model_loader import resolve_model_path
 from ml.eval_utils import evaluate_and_save
 from ml.feature_extractors import NETWORK_FEATURE_NAMES, extract_network_features
 
@@ -58,7 +59,7 @@ def train_network_model(data_path: Path = DEFAULT_DATA_PATH) -> dict:
     y_pred = clf.predict(X_test)
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    model_path = MODELS_DIR / "network_model.joblib"
+    model_path = resolve_model_path("network_log")
     bundle = {
         "model": clf,
         "feature_names": NETWORK_FEATURE_NAMES,

@@ -24,6 +24,7 @@ from app.main import app
 from app.models import User
 from app.rate_limit import limiter
 from app.services.auth_service import CSRF_COOKIE_NAME, hash_password
+from app.services.model_loader import resolve_model_path
 from app.services.threat_intel import ThreatIntelStore
 from app.services.url_service import predict_url_with_bundle
 from ml import retrain
@@ -33,7 +34,7 @@ from ml.feature_extractors import (
     load_trusted_domains,
 )
 
-MODEL_PATH = BACKEND_DIR / "ml" / "models" / "phishing_rf.joblib"
+MODEL_PATH = resolve_model_path("phishing_url")
 
 
 @pytest.fixture(scope="module")

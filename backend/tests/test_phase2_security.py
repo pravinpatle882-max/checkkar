@@ -81,20 +81,31 @@ def _csrf(client: TestClient) -> dict[str, str]:
 def test_production_mode_disables_demo_and_swagger_docs():
     prod_settings = Settings(
         environment="production",
-        app_secret_key="prod-test-secret-key-at-least-32-chars",
-        jwt_secret_key="prod-test-jwt-key-at-least-32-chars",
+        app_secret_key="prod-test-app-secret-key-at-least-32-chars",
+        jwt_secret_key="prod-test-jwt-secret-key-at-least-32-chars",
+        csrf_secret_key="prod-test-csrf-secret-key-at-least-32-chars",
+        database_url="postgresql://cybershield:strongpass@db.internal:5432/cybershield",
         allowed_origins="https://app.cybershield.example",
+        email_backend="smtp",
+        smtp_host="smtp.mailgun.org",
+        smtp_user="postmaster@cybershield.example",
+        smtp_password="StrongSmtpPassword!2026",
+        smtp_from="security@cybershield.example",
     )
-    prod_app = create_app(prod_settings)
-    with TestClient(prod_app, base_url="https://testserver") as client:
-        assert client.get("/docs").status_code == 404
-        assert client.get("/openapi.json").status_code == 404
-        assert client.get("/redoc").status_code == 404
-        assert client.post("/api/demo/seed").status_code == 404
-        assert client.delete("/api/demo/reset").status_code == 404
-        health = client.get("/health")
-        assert health.status_code == 200
-        assert health.json()["environment"] == "production"
+    with patch("app.main.init_db"):
+        prod_app = create_app(prod_settings)
+        with TestClient(prod_app, base_url="https://testserver") as client:
+            assert client.get("/docs").status_code == 404
+            assert client.get("/openapi.json").status_code == 404
+            assert client.get("/redoc").status_code == 404
+            assert client.post("/api/demo/seed").status_code == 404
+            assert client.delete("/api/demo/reset").status_code == 404
+            health = client.get("/health")
+            assert health.status_code == 200
+            data = health.json()
+            assert data["environment"] == "production"
+            assert "model_versions" in data
+            assert "database_connected" in data
 
 
 def test_cors_rejects_wildcard_origin():

@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cybershield}
+      POSTGRES_USER: ${POSTGRES_USER:-cybershield}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CybershieldProdPgPass2026!}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cybershield} -d ${POSTGRES_DB:-cybershield}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-cybershield}:${POSTGRES_PASSWORD:-CybershieldProdPgPass2026!}@postgres:5432/${POSTGRES_DB:-cybershield}
+      REDIS_URL: redis://redis:6379/0
+      TRUSTED_PROXY_IPS: 172.16.0.0/12,10.0.0.0/8,192.168.0.0/16,127.0.0.1
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-CybershieldDockerProdJwtKeyAtLeast32Chars2026!}
+      CSRF_SECRET_KEY: ${CSRF_SECRET_KEY:-CybershieldDockerProdCsrfKeyAtLeast32Chars2026!}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+      # Set COOKIE_SECURE=true behind HTTPS reverse proxy in real public deployment
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Default to invite-only approval mode when testing containers locally without SMTP
+      ADMIN_APPROVAL_MODE: ${ADMIN_APPROVAL_MODE:-on}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      EXTERNAL_LOOKUPS: ${EXTERNAL_LOOKUPS:-off}
+      MODEL_VERSION_PHISHING: ${MODEL_VERSION_PHISHING:-2.1.0}
+      MODEL_VERSION_LOGIN: ${MODEL_VERSION_LOGIN:-1.0.0}
+      MODEL_VERSION_NETWORK: ${MODEL_VERSION_NETWORK:-1.0.0}
+    expose:
+      - "8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+
+volumes:
+  postgres_data:

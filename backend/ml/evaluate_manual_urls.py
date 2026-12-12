@@ -13,10 +13,11 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.services.model_loader import resolve_model_path
 from app.services.url_service import predict_url_with_bundle
 
 DEFAULT_DATA_PATH = Path(__file__).resolve().parent / "data" / "manual_test_urls.csv"
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "phishing_rf.joblib"
+MODEL_PATH = resolve_model_path("phishing_url")
 
 
 def evaluate_csv(csv_path: Path) -> None:

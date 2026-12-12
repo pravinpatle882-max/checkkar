@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -89,10 +90,26 @@ def issue_refresh_token(user: User, db: Session) -> str:
     return raw
 
 
+def _sign_csrf_token(raw_nonce: str) -> str:
+    secret = get_settings().effective_csrf_secret.encode("utf-8")
+    sig = hmac.new(secret, raw_nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{raw_nonce}.{sig}"
+
+
+def _verify_csrf_signature(token: str) -> bool:
+    if "." not in token:
+        return False
+    nonce, sig = token.rsplit(".", 1)
+    if not nonce or not sig:
+        return False
+    expected = _sign_csrf_token(nonce)
+    return secrets.compare_digest(token, expected)
+
+
 def set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> str:
-    """Set httpOnly Secure SameSite=Lax access/refresh cookies plus double-submit CSRF cookie."""
+    """Set httpOnly Secure SameSite=Lax access/refresh cookies plus HMAC-signed double-submit CSRF cookie."""
     settings = get_settings()
-    csrf_token = secrets.token_urlsafe(32)
+    csrf_token = _sign_csrf_token(secrets.token_urlsafe(24))
     response.set_cookie(
         key=ACCESS_COOKIE_NAME,
         value=access_token,
@@ -141,6 +158,7 @@ def _user_to_out(user: User) -> UserOut:
         username=user.username,
         email=user.email,
         role=user.role,
+        is_active=bool(user.is_active),
         email_verified=bool(user.email_verified),
         created_at=user.created_at,
     )
@@ -162,7 +180,8 @@ def _create_single_use_auth_token(user: User, purpose: str, ttl_minutes: int, db
 
 
 def register_user(req: AuthRegisterRequest, db: Session, response: Response) -> AuthResponse:
-    """Register a new user, dispatch verification email, and establish cookie session."""
+    """Register a new user, enforcing optional invite-only admin approval mode or email verification."""
+    settings = get_settings()
     if req.password.strip().lower() in (req.username.strip().lower(), req.email.split("@", 1)[0].lower()):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -180,16 +199,28 @@ def register_user(req: AuthRegisterRequest, db: Session, response: Response) -> 
             detail="A user with that username or email already exists.",
         )
 
+    approval_required = settings.admin_approval_enabled
     user = User(
         username=req.username,
         email=req.email,
         hashed_password=hash_password(req.password),
         role="analyst",
+        is_active=not approval_required,
         email_verified=False,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    if approval_required:
+        clear_auth_cookies(response)
+        logger.info("User registered pending admin approval (user_id=%s)", user.id)
+        return AuthResponse(
+            token_type="cookie",
+            access_token=None,
+            message="Account created and is pending admin approval before sign-in.",
+            user=_user_to_out(user),
+        )
 
     verify_tok = _create_single_use_auth_token(user, "verify_email", ttl_minutes=24 * 60, db=db)
     send_verification_email(user.email, user.username, verify_tok)
@@ -248,10 +279,10 @@ def authenticate_user(req: AuthLoginRequest, db: Session, response: Response) ->
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="User account is disabled.",
+            detail="Account is inactive or awaiting admin approval.",
         )
 
-    if settings.is_production and not user.email_verified:
+    if settings.is_production and not settings.admin_approval_enabled and not user.email_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Email verification required before signing in.",
@@ -441,6 +472,25 @@ def get_current_user(
     return user
 
 
+def list_pending_users(db: Session) -> list[UserOut]:
+    """List inactive accounts awaiting administrator approval."""
+    rows = db.query(User).filter(User.is_active.is_(False)).order_by(User.created_at.asc(), User.id.asc()).all()
+    return [_user_to_out(u) for u in rows]
+
+
+def approve_pending_user(user_id: int, admin_user: User, db: Session) -> UserOut:
+    """Activate an account and mark verified so approved invite-only beta users can log in."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"User #{user_id} not found.")
+    user.is_active = True
+    user.email_verified = True
+    db.commit()
+    db.refresh(user)
+    logger.info("Admin approved user account (target_user_id=%s, admin_id=%s)", user.id, admin_user.id)
+    return _user_to_out(user)
+
+
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
     """FastAPI dependency enforcing admin role access."""
     if (current_user.role or "").lower() != "admin":
@@ -477,7 +527,12 @@ def verify_csrf_protection(request: Request) -> None:
     if has_cookie_auth or path in ("/api/auth/refresh", "/api/auth/logout"):
         csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME) or ""
         csrf_header = request.headers.get(CSRF_HEADER_NAME) or ""
-        if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+        if (
+            not csrf_cookie
+            or not csrf_header
+            or not secrets.compare_digest(csrf_cookie, csrf_header)
+            or not _verify_csrf_signature(csrf_cookie)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="CSRF validation failed or missing X-CSRF-Token header.",

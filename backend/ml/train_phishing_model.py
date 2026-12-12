@@ -26,6 +26,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.services.model_loader import resolve_model_path
 from ml.eval_utils import evaluate_and_save
 from ml.feature_extractors import URL_FEATURE_NAMES, extract_url_features_batch
 
@@ -158,7 +159,7 @@ def train_phishing_model(data_path: Path = DEFAULT_DATA_PATH) -> dict:
         print(f"Selected winner: Random Forest (F1 {rf_stats['f1_score']:.4f} > {hgb_stats['f1_score']:.4f})")
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    model_path = MODELS_DIR / "phishing_rf.joblib"
+    model_path = resolve_model_path("phishing_url")
     bundle = {
         "model": winner_model,
         "explainer_model": explainer_rf,

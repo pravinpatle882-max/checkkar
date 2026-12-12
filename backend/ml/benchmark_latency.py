@@ -17,9 +17,10 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import get_settings
 from app.database import SessionLocal, init_db
 from app.models import DomainIntelCache
+from app.services.model_loader import resolve_model_path
 from app.services.url_service import predict_url_with_bundle
 
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "phishing_rf.joblib"
+MODEL_PATH = resolve_model_path("phishing_url")
 
 BENCHMARK_URLS = [
     "https://www.google.com/search?q=cybersecurity",

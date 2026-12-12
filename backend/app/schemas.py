@@ -79,11 +79,13 @@ def _validate_optional_user_id(value: Optional[str]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 class HealthResponse(BaseModel):
-    """Health check response indicating overall status, loaded models, and feed availability."""
+    """Health check response indicating overall status, loaded models, DB status, and feed availability."""
 
     status: Literal["healthy", "degraded"]
     environment: str
     models_loaded: Dict[str, bool]
+    model_versions: Dict[str, str] = {}
+    database_connected: bool = True
     threat_feed_loaded: bool = False
     threat_feed_count: int = 0
 
@@ -139,8 +141,17 @@ class UserOut(BaseModel):
     username: str
     email: str
     role: str
+    is_active: bool = True
     email_verified: bool = False
     created_at: datetime
+
+
+class UserApprovalResponse(BaseModel):
+    """Admin response after approving a pending beta account."""
+
+    status: Literal["approved"] = "approved"
+    message: str
+    user: UserOut
 
 
 class AuthResponse(BaseModel):
@@ -242,6 +253,7 @@ class UrlScanResponse(BaseModel):
     source_ip: Optional[str] = None
     top_5_contributions: List[FeatureContribution]
     extracted_features: Dict[str, float]
+    model_version: str = "2.1.0"
 
 
 class FeedbackRequest(BaseModel):
@@ -325,6 +337,7 @@ class LoginAnalyzeResponse(BaseModel):
     user_id: Optional[str] = None
     source_ip: Optional[str] = None
     reasons: List[str]
+    model_version: str = "1.0.0"
 
 
 class NetworkRowFinding(BaseModel):
@@ -361,6 +374,7 @@ class NetworkAnalyzeResponse(BaseModel):
     flagged_source_ips: List[Dict[str, Any]]
     flagged_rows: List[NetworkRowFinding]
     rows: List[NetworkRowFinding]
+    model_version: str = "1.0.0"
 
 
 class ModelsMetricsResponse(BaseModel):

@@ -30,11 +30,12 @@ from app.config import get_settings
 from app.database import SessionLocal, init_db
 from app.models import DomainIntelCache
 from app.services.domain_age import fetch_rdap_http_detailed
+from app.services.model_loader import resolve_model_path
 from app.services.url_service import predict_url_with_bundle
 from ml.feature_extractors import extract_url_features_with_context
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "phishing_rf.joblib"
+MODEL_PATH = resolve_model_path("phishing_url")
 UNKNOWN_LEGIT_PATH = DATA_DIR / "eval_unknown_legit_300.csv"
 REAL_PHISH_PATH = DATA_DIR / "eval_real_phishing_200.csv"
 

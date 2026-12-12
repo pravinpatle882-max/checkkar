@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 from datetime import datetime, timezone
+from typing import Optional
 from urllib.parse import urlparse
 
 from ml.feature_extractors import get_registered_domain
@@ -82,11 +84,11 @@ class StructuredJsonFormatter(logging.Formatter):
 
 
 def configure_logging() -> None:
-    """Configure sanitized structured JSON logging across app and suppress verbose third-party URL logs."""
+    """Configure sanitized structured JSON logging to stdout and suppress verbose HTTP URL logs."""
     root = logging.getLogger("cybershield")
     root.setLevel(logging.INFO)
     if not root.handlers:
-        handler = logging.StreamHandler()
+        handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(StructuredJsonFormatter())
         handler.addFilter(SanitizingLogFilter())
         root.addHandler(handler)
@@ -95,6 +97,38 @@ def configure_logging() -> None:
     # Prevent httpx from logging full request URLs containing API keys or query strings
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+def init_sentry(dsn: str, environment: str = "development", traces_sample_rate: float = 0.1) -> bool:
+    """Initialize Sentry SDK cleanly when SENTRY_DSN is set (PII and secret scrubbing enabled)."""
+    cleaned = (dsn or "").strip()
+    if not cleaned:
+        return False
+
+    import sentry_sdk
+
+    def _scrub_event(event: dict, _hint: dict) -> Optional[dict]:
+        req = event.get("request")
+        if isinstance(req, dict):
+            req.pop("cookies", None)
+            headers = req.get("headers")
+            if isinstance(headers, dict):
+                for key in list(headers.keys()):
+                    if key.lower() in ("authorization", "cookie", "x-csrf-token"):
+                        headers[key] = "[REDACTED]"
+            if isinstance(req.get("url"), str):
+                req["url"] = sanitize_log_text(req["url"])
+        return event
+
+    sentry_sdk.init(
+        dsn=cleaned,
+        environment=environment,
+        traces_sample_rate=traces_sample_rate,
+        send_default_pii=False,
+        before_send=_scrub_event,
+    )
+    get_logger("observability").info("Sentry error monitoring initialized (environment=%s)", environment)
+    return True
 
 
 def get_logger(name: str) -> logging.Logger:

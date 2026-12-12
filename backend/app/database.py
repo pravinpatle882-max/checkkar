@@ -1,16 +1,43 @@
-"""SQLite database engine, session management, and lightweight column migration."""
+"""PostgreSQL & SQLite compatible database engine, session management, and Alembic migration runner."""
 
-from typing import Generator
+from __future__ import annotations
+
+from typing import Generator, Optional
 
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import get_settings
+from app.config import BACKEND_DIR, Settings, get_settings
+from app.logging_config import get_logger
+
+logger = get_logger("database")
+
+
+def build_engine(database_url: str) -> Engine:
+    """Create a SQLAlchemy Engine tuned for either SQLite (local dev) or PostgreSQL (production)."""
+    normalized = database_url.strip()
+    if normalized.startswith("postgres://"):
+        normalized = "postgresql://" + normalized[len("postgres://") :]
+
+    if normalized.lower().startswith("sqlite"):
+        return create_engine(
+            normalized,
+            connect_args={"check_same_thread": False},
+            future=True,
+        )
+
+    return create_engine(
+        normalized,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=10,
+        future=True,
+    )
+
 
 settings = get_settings()
-
-connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
+engine = build_engine(settings.effective_database_url)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
 
 
@@ -27,13 +54,31 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def _ensure_stage2_columns() -> None:
-    """Safely add Stage 2 linking/severity columns to existing Stage 1 SQLite tables."""
+def check_database_health(target_engine: Optional[Engine] = None) -> bool:
+    """Verify database connectivity using a lightweight SELECT 1 query."""
+    eng = target_engine or engine
+    try:
+        with eng.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+    except Exception as exc:
+        logger.error("Database connectivity check failed: %s", exc)
+        return False
+
+
+def _ensure_stage2_columns(target_engine: Optional[Engine] = None) -> None:
+    """Safely add additive columns on existing tables using dialect-portable DDL (SQLite & PostgreSQL)."""
+    eng = target_engine or engine
+    is_pg = eng.dialect.name == "postgresql"
+    bool_false = "BOOLEAN NOT NULL DEFAULT FALSE" if is_pg else "BOOLEAN NOT NULL DEFAULT 0"
+    dt_type = "TIMESTAMP WITH TIME ZONE" if is_pg else "DATETIME"
+    float_zero = "DOUBLE PRECISION NOT NULL DEFAULT 0.0" if is_pg else "FLOAT NOT NULL DEFAULT 0.0"
+
     migrations = {
         "users": [
-            ("email_verified", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("email_verified", bool_false),
             ("failed_login_attempts", "INTEGER NOT NULL DEFAULT 0"),
-            ("locked_until", "DATETIME"),
+            ("locked_until", dt_type),
         ],
         "url_scan_logs": [
             ("owner_user_id", "INTEGER"),
@@ -51,7 +96,7 @@ def _ensure_stage2_columns() -> None:
             ("owner_user_id", "INTEGER"),
             ("user_id", "VARCHAR(128)"),
             ("source_ip", "VARCHAR(64)"),
-            ("risk_score", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("risk_score", float_zero),
             ("severity", "VARCHAR(16) NOT NULL DEFAULT 'low'"),
             ("flagged_source_ips_json", "TEXT NOT NULL DEFAULT '[]'"),
         ],
@@ -63,15 +108,15 @@ def _ensure_stage2_columns() -> None:
         ],
         "scan_feedback": [
             ("owner_user_id", "INTEGER"),
-            ("reviewed", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("reviewed", bool_false),
             ("reviewed_by", "VARCHAR(64)"),
-            ("reviewed_at", "DATETIME"),
+            ("reviewed_at", dt_type),
         ],
     }
 
-    inspector = inspect(engine)
+    inspector = inspect(eng)
     existing_tables = set(inspector.get_table_names())
-    with engine.begin() as conn:
+    with eng.begin() as conn:
         for table_name, columns in migrations.items():
             if table_name not in existing_tables:
                 continue
@@ -81,9 +126,41 @@ def _ensure_stage2_columns() -> None:
                     conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}"))
 
 
-def init_db() -> None:
-    """Create database tables and apply Stage 2 additive columns if needed."""
+def run_alembic_migrations(database_url: Optional[str] = None, target_engine: Optional[Engine] = None) -> None:
+    """Run pending Alembic migrations (`alembic upgrade head`) safely on SQLite or PostgreSQL."""
+    from alembic import command
+    from alembic.config import Config
+
+    alembic_ini = BACKEND_DIR / "alembic.ini"
+    cfg = Config(str(alembic_ini))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+
+    url = (database_url or settings.effective_database_url).strip()
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://") :]
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+
+    eng = target_engine or (engine if url == settings.effective_database_url else build_engine(url))
+    inspector = inspect(eng)
+    existing_tables = set(inspector.get_table_names())
+    if "users" in existing_tables and "alembic_version" not in existing_tables:
+        _ensure_stage2_columns(eng)
+        command.stamp(cfg, "head")
+
+    command.upgrade(cfg, "head")
+    if eng is not engine and target_engine is None:
+        eng.dispose()
+
+
+def init_db(settings_override: Optional[Settings] = None) -> None:
+    """Initialize schema: run Alembic migrations in production, create_all + column sync in development."""
     from app import models  # noqa: F401
 
+    cfg = settings_override or get_settings()
+    if cfg.is_production:
+        run_alembic_migrations(cfg.effective_database_url)
+        logger.info("Alembic migrations verified at head for production database.")
+        return
+
     Base.metadata.create_all(bind=engine)
-    _ensure_stage2_columns()
+    _ensure_stage2_columns(engine)

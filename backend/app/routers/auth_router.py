@@ -14,21 +14,26 @@ from app.schemas import (
     ForgotPasswordRequest,
     ResendVerificationRequest,
     ResetPasswordRequest,
+    UserApprovalResponse,
     UserOut,
 )
 from app.services.auth_service import (
+    approve_pending_user,
     authenticate_user,
     complete_password_reset,
     get_current_user,
+    list_pending_users,
     logout_session,
     register_user,
     request_password_reset,
+    require_admin,
     resend_verification_email,
     rotate_refresh_session,
     verify_email_token,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+admin_router = APIRouter(prefix="/api/admin/users", tags=["Admin Users"])
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -83,6 +88,7 @@ def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
         username=current_user.username,
         email=current_user.email,
         role=current_user.role,
+        is_active=bool(current_user.is_active),
         email_verified=bool(current_user.email_verified),
         created_at=current_user.created_at,
     )
@@ -128,3 +134,27 @@ def reset_password(
 ) -> dict:
     """Reset account password using a single-use token."""
     return complete_password_reset(payload.token, payload.new_password, db)
+
+
+@admin_router.get("/pending", response_model=list[UserOut])
+def get_pending_users(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> list[UserOut]:
+    """List newly registered inactive accounts awaiting admin approval (invite-only beta)."""
+    return list_pending_users(db)
+
+
+@admin_router.patch("/{user_id}/approve", response_model=UserApprovalResponse)
+def approve_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+) -> UserApprovalResponse:
+    """Approve and activate a pending beta user account (admin-only)."""
+    approved = approve_pending_user(user_id, admin_user, db)
+    return UserApprovalResponse(
+        status="approved",
+        message=f"User '{approved.username}' approved and activated.",
+        user=approved,
+    )

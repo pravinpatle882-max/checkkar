@@ -138,4 +138,5 @@ def analyze_login(
         user_id=req.user_id,
         source_ip=req.source_ip,
         reasons=reasons,
+        model_version=registry.get_version("suspicious_login"),
     )
