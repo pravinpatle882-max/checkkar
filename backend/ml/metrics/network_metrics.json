@@ -1,0 +1,29 @@
+{
+  "model_key": "network",
+  "model_name": "Network Log Threat Analyzer",
+  "algorithm": "Random Forest",
+  "accuracy": 0.96,
+  "precision": 0.9615,
+  "recall": 0.8562,
+  "f1_score": 0.9058,
+  "confusion_matrix": [
+    [
+      998,
+      10
+    ],
+    [
+      42,
+      250
+    ]
+  ],
+  "class_labels": [
+    "Normal",
+    "Malicious"
+  ],
+  "confusion_matrix_image": "/metrics/network_confusion_matrix.png",
+  "test_samples": 1300,
+  "trained_at": "2026-12-10T16:15:44.475946+00:00",
+  "dataset_rows": 5000,
+  "feature_count": 14,
+  "dataset_source": "network_logs_train.csv"
+}

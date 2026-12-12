@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vite/
+.env
+*.db
+__pycache__/
+*.py[cod]
+backend/ml/data/phishing_site_urls.csv
+backend/ml/data/top-1m.csv
+backend/ml/data/phishing_urls.csv

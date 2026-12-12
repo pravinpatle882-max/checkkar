@@ -1,0 +1,257 @@
+import React, { useState } from "react";
+import { Navigate } from "react-router-dom";
+import { Activity, AlertCircle, Lock, Mail, Shield, Terminal, User } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import { useToast } from "../context/ToastContext";
+
+export default function AuthPage({ initialMode = "login" }) {
+  const { isAuthenticated, login, register } = useAuth();
+  const toast = useToast();
+
+  const [mode, setMode] = useState(initialMode);
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [usernameOrEmail, setUsernameOrEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    if (mode === "register") {
+      if (username.trim().length < 3) {
+        setError("Username must be at least 3 characters.");
+        return;
+      }
+      if (!email.includes("@")) {
+        setError("Please enter a valid email address.");
+        return;
+      }
+      if (password.length < 8) {
+        setError("Password must be at least 8 characters.");
+        return;
+      }
+    } else {
+      if (usernameOrEmail.trim().length < 3 || !password) {
+        setError("Enter your username/email and password.");
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      if (mode === "register") {
+        await register(username.trim(), email.trim(), password);
+        toast.success("Account created and signed in.");
+      } else {
+        await login(usernameOrEmail.trim(), password);
+        toast.success("Welcome back to CyberShield AI.");
+      }
+    } catch (err) {
+      setError(err.message || "Authentication failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen bg-[#050914] text-slate-100 cyber-grid-bg">
+      {/* Left Animated Cyber Visual */}
+      <div className="relative hidden w-1/2 flex-col justify-between overflow-hidden border-r border-cyan-500/20 bg-gradient-to-br from-[#070f23] via-[#050914] to-[#08162d] p-12 lg:flex">
+        <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-cyan-500/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-indigo-500/15 blur-3xl" />
+
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-400 shadow-glow">
+            <Shield className="h-6 w-6" />
+          </div>
+          <div>
+            <div className="text-xl font-bold tracking-tight">
+              CyberShield <span className="text-cyan-400">AI</span>
+            </div>
+            <div className="text-xs uppercase tracking-widest text-cyan-300/70">
+              Multi-Layer Threat Intelligence
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 space-y-6">
+          <div className="glass-card border-cyan-500/30 p-6">
+            <div className="mb-3 flex items-center justify-between text-xs font-mono-num text-cyan-300">
+              <span className="flex items-center gap-2">
+                <Terminal className="h-4 w-4" /> LIVE TELEMETRY PIPELINE
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+                ACTIVE
+              </span>
+            </div>
+            <div className="space-y-2.5 font-mono-num text-xs text-slate-300">
+              <div className="flex items-center justify-between rounded bg-slate-900/80 px-3 py-2">
+                <span>Layer 1 • Phishing URL RF</span>
+                <span className="text-cyan-400">17 static features</span>
+              </div>
+              <div className="flex items-center justify-between rounded bg-slate-900/80 px-3 py-2">
+                <span>Layer 2 • Login Isolation Forest</span>
+                <span className="text-amber-400">Anomaly + Rules</span>
+              </div>
+              <div className="flex items-center justify-between rounded bg-slate-900/80 px-3 py-2">
+                <span>Layer 3 • Network Flow RF</span>
+                <span className="text-rose-400">Port Scan / Exfil</span>
+              </div>
+            </div>
+            <div className="relative mt-4 h-1 overflow-hidden rounded-full bg-slate-800">
+              <div className="animate-scan-beam h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-cyan-400 to-transparent" />
+            </div>
+          </div>
+
+          <p className="max-w-md text-sm leading-relaxed text-slate-400">
+            Explainable ML threat detection across URLs, authentication events, and network packet logs—unified
+            by real-time multi-layer correlation and automated incident reporting.
+          </p>
+        </div>
+
+        <div className="relative z-10 flex items-center gap-2 text-xs text-slate-500">
+          <Activity className="h-4 w-4 text-cyan-500" />
+          <span>Localhost SOC Edition • Scikit-Learn + FastAPI + React</span>
+        </div>
+      </div>
+
+      {/* Right Auth Form */}
+      <div className="flex w-full items-center justify-center p-6 lg:w-1/2">
+        <div className="glass-card w-full max-w-md border-cyan-500/25 p-8">
+          <div className="mb-6 flex items-center gap-2.5 lg:hidden">
+            <Shield className="h-6 w-6 text-cyan-400" />
+            <span className="text-lg font-bold">CyberShield AI</span>
+          </div>
+
+          <div className="mb-6 flex rounded-lg border border-slate-800 bg-[#070d1b] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("login");
+                setError("");
+              }}
+              className={`flex-1 rounded-md py-2 text-sm font-medium transition ${
+                mode === "login" ? "bg-cyan-500 text-slate-950 font-semibold" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("register");
+                setError("");
+              }}
+              className={`flex-1 rounded-md py-2 text-sm font-medium transition ${
+                mode === "register" ? "bg-cyan-500 text-slate-950 font-semibold" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
+          <h2 className="text-xl font-bold text-white">
+            {mode === "login" ? "Analyst Sign In" : "Register SOC Analyst"}
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            {mode === "login"
+              ? "Authenticate to access threat scanners and correlated intelligence."
+              : "Create your analyst credentials to get started."}
+          </p>
+
+          {error && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-sm text-rose-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            {mode === "register" ? (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                    Username
+                  </label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                    <input
+                      type="text"
+                      className="cyber-input pl-10"
+                      placeholder="e.g. analyst1"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                    Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                    <input
+                      type="email"
+                      className="cyber-input pl-10"
+                      placeholder="analyst@cybershield.local"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                  Username or Email
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                  <input
+                    type="text"
+                    className="cyber-input pl-10"
+                    placeholder="analyst1 or analyst@cybershield.local"
+                    value={usernameOrEmail}
+                    onChange={(e) => setUsernameOrEmail(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                <input
+                  type="password"
+                  className="cyber-input pl-10"
+                  placeholder={mode === "register" ? "Minimum 8 characters" : "Enter your password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <button type="submit" disabled={submitting} className="btn-primary w-full py-2.5">
+              {submitting ? "Authenticating..." : mode === "login" ? "Sign In to Console" : "Create Account"}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}

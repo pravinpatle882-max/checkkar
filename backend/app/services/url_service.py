@@ -1,0 +1,286 @@
+"""Static Phishing URL detection with hybrid ML + rules and local RF explainability."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.models import UrlScanLog, utc_now
+from app.schemas import FeatureContribution, UrlScanResponse
+from app.services.model_loader import registry
+from ml.feature_extractors import (
+    PROTECTED_BRANDS,
+    SUSPICIOUS_KEYWORDS,
+    URL_FEATURE_LABELS,
+    URL_FEATURE_NAMES,
+    extract_url_features_with_context,
+)
+
+
+def risk_to_severity(score: float, is_threat: bool = True) -> str:
+    """Map a 0-100 risk score to a normalized severity tier."""
+    if not is_threat and score < 35.0:
+        return "low"
+    if score >= 80.0:
+        return "critical"
+    if score >= 55.0:
+        return "high"
+    if score >= 30.0:
+        return "medium"
+    return "low"
+
+
+def risk_to_verdict(score: float) -> str:
+    """Map 0-100 risk score to 3-tier verdict: Safe (<30%), Suspicious (30-70%), Phishing (>70%)."""
+    if score < 30.0:
+        return "Safe"
+    if score <= 70.0:
+        return "Suspicious"
+    return "Phishing"
+
+
+def _domain_has_brand_or_keyword(hostname: str) -> bool:
+    """Check whether domain contains a protected brand or phishing keyword."""
+    host = hostname.lower()
+    if any(kw in host for kw in SUSPICIOUS_KEYWORDS):
+        return True
+    for brand in PROTECTED_BRANDS:
+        if len(brand) <= 4:
+            if re.search(rf"(?<![a-z0-9]){re.escape(brand)}(?![a-z0-9])", host):
+                return True
+        elif brand in host:
+            return True
+    return False
+
+
+def apply_hybrid_url_rules(
+    ml_probability_pct: float,
+    features: Dict[str, float],
+    context: Dict[str, object],
+) -> Tuple[float, List[str]]:
+    """Adjust raw ML phishing probability with transparent domain, hyphen & corroboration rules."""
+    risk = float(ml_probability_pct)
+    signals: List[str] = []
+
+    hostname = str(context.get("hostname") or "")
+    reg_domain = str(context.get("registered_domain") or "")
+    reg_sld = str(context.get("registered_sld") or "")
+    nearest_top = context.get("nearest_top_domain")
+    matched_brand = context.get("matched_brand")
+    trust_source = context.get("trust_source")
+
+    is_typosquat = (
+        1.0 <= features["min_edit_distance_top_domain"] <= 2.0
+        and features["is_trusted_domain"] == 0.0
+        and nearest_top is not None
+        and (features["min_edit_distance_top_domain"] == 1.0 or len(reg_sld) >= 8)
+    )
+    has_brand_abuse = features["brand_in_subdomain_or_path"] == 1.0
+    has_ip = features["has_ip_address"] == 1.0
+    has_at = features["has_at_symbol"] == 1.0
+    is_punycode = features["is_punycode"] == 1.0
+    is_shortener = features["is_url_shortener"] == 1.0
+    is_multi_hyphen = (
+        reg_domain.count("-") >= 3
+        and features["is_trusted_domain"] == 0.0
+        and _domain_has_brand_or_keyword(hostname)
+    )
+    is_lookalike = is_typosquat or has_brand_abuse or has_ip or has_at or is_punycode
+
+    # (a) Strong reduction for verified Tranco top-100k / allowlist / .gov.in / .ac.in / .edu domains
+    if features["is_trusted_domain"] == 1.0 and not is_lookalike and not is_shortener:
+        risk = min(15.0, risk * 0.25)
+        signals.append(str(trust_source or f"Trusted domain: {reg_domain}"))
+
+    # (b) Strong increases for typosquatting, brand abuse, evasion, and multi-hyphenated domains
+    corroborating_rule_fired = False
+
+    if is_typosquat:
+        dist = int(features["min_edit_distance_top_domain"])
+        risk = max(risk + 44.0, 78.0)
+        signals.append(f"Domain closely resembles {nearest_top} (edit distance {dist})")
+        corroborating_rule_fired = True
+
+    if has_brand_abuse:
+        risk = max(risk + 40.0, 76.0)
+        signals.append(f"Brand keyword '{matched_brand}' in subdomain/path of unrelated domain")
+        corroborating_rule_fired = True
+
+    if has_ip:
+        risk = max(risk + 35.0, 75.0)
+        signals.append("Uses raw IP address instead of domain name")
+        corroborating_rule_fired = True
+
+    if has_at:
+        risk = max(risk + 35.0, 74.0)
+        signals.append("Contains '@' userinfo obfuscation symbol")
+        corroborating_rule_fired = True
+
+    if is_punycode:
+        risk = max(risk + 32.0, 72.0)
+        signals.append("Punycode (xn--) internationalized domain detected")
+        corroborating_rule_fired = True
+
+    if is_shortener:
+        if features["path_length"] > 8 or features["digit_count"] >= 3 or features["suspicious_keyword_count"] >= 1:
+            risk = max(risk + 32.0, 62.0)
+            signals.append("URL shortener masking destination path")
+        else:
+            risk = max(risk + 18.0, 48.0)
+            signals.append("Known URL shortener")
+        corroborating_rule_fired = True
+
+    if is_multi_hyphen:
+        risk = max(risk + 25.0, 74.0)
+        signals.append("Multi-hyphenated domain (3+ hyphens) with brand/phishing keyword")
+        corroborating_rule_fired = True
+
+    if (
+        features["tld_risk"] >= 1.0
+        and features["suspicious_keyword_count"] >= 1.0
+        and features["is_trusted_domain"] == 0.0
+    ):
+        risk = max(risk + 18.0, 71.0)
+        signals.append("High-risk TLD combined with phishing keywords")
+        corroborating_rule_fired = True
+
+    # (c) Corroboration Rule: require BOTH high ML score (>= 50%) AND >= 1 rule signal for >70% Phishing verdict
+    if risk > 70.0 and (not corroborating_rule_fired or ml_probability_pct < 50.0) and features["is_trusted_domain"] == 0.0:
+        risk = 69.0
+        if not corroborating_rule_fired:
+            signals.append("Unknown domain, ML-only assessment")
+
+    final_risk = round(float(np.clip(risk, 0.0, 100.0)), 2)
+    if not signals:
+        signals.append("Pure ML lexical assessment (no rule overrides)")
+    return final_risk, signals
+
+
+def _compute_rf_contributions(clf, feature_row: np.ndarray, feature_names: List[str]) -> Dict[str, float]:
+    """Compute exact local per-feature contributions using Saabas tree-path decomposition."""
+    contributions = np.zeros(len(feature_names), dtype=float)
+    n_trees = len(clf.estimators_)
+
+    for estimator in clf.estimators_:
+        tree = estimator.tree_
+        node_indicator = estimator.decision_path(feature_row)
+        node_indices = node_indicator.indices[node_indicator.indptr[0] : node_indicator.indptr[1]]
+
+        values = tree.value[:, 0, :]
+        totals = values.sum(axis=1)
+        class1_probs = np.divide(
+            values[:, 1],
+            totals,
+            out=np.zeros_like(totals, dtype=float),
+            where=totals > 0,
+        )
+
+        for pos in range(len(node_indices) - 1):
+            parent_node = node_indices[pos]
+            child_node = node_indices[pos + 1]
+            feat_idx = tree.feature[parent_node]
+            if feat_idx >= 0:
+                contributions[feat_idx] += class1_probs[child_node] - class1_probs[parent_node]
+
+    contributions /= max(1, n_trees)
+    return {name: float(contributions[idx]) for idx, name in enumerate(feature_names)}
+
+
+def predict_url_with_bundle(url: str, bundle: dict) -> dict:
+    """Pure static prediction + hybrid adjustment + Saabas contributions (reused by eval & API)."""
+    clf = bundle["model"]
+    explainer_rf = bundle.get("explainer_model", clf)
+    feature_names: List[str] = bundle.get("feature_names", URL_FEATURE_NAMES)
+
+    features, context = extract_url_features_with_context(url)
+    X_df = pd.DataFrame([[features[name] for name in feature_names]], columns=feature_names)
+
+    probs = clf.predict_proba(X_df)[0]
+    ml_probability = round(float(probs[1]) * 100.0, 2)
+
+    risk_percentage, rule_signals = apply_hybrid_url_rules(ml_probability, features, context)
+    label = "phishing" if risk_percentage >= 50.0 else "legitimate"
+    verdict = risk_to_verdict(risk_percentage)
+    confidence = round(max(risk_percentage, 100.0 - risk_percentage), 2)
+    severity = risk_to_severity(risk_percentage, is_threat=(label == "phishing"))
+
+    raw_contribs = _compute_rf_contributions(explainer_rf, X_df.to_numpy(dtype=float), feature_names)
+    sorted_contribs = sorted(raw_contribs.items(), key=lambda kv: abs(kv[1]), reverse=True)[:5]
+
+    top_5 = [
+        FeatureContribution(
+            feature=feat,
+            label=URL_FEATURE_LABELS.get(feat, feat),
+            value=round(float(features[feat]), 4),
+            contribution=round(float(val) * 100.0, 2),
+            impact="increases_risk" if val >= 0 else "decreases_risk",
+        )
+        for feat, val in sorted_contribs
+    ]
+
+    return {
+        "url": url,
+        "label": label,
+        "verdict": verdict,
+        "risk_percentage": risk_percentage,
+        "ml_probability": ml_probability,
+        "rule_signals": rule_signals,
+        "confidence": confidence,
+        "severity": severity,
+        "top_5_contributions": top_5,
+        "extracted_features": features,
+    }
+
+
+def scan_url(
+    url: str,
+    db: Session,
+    user_id: Optional[str] = None,
+    source_ip: Optional[str] = None,
+    created_at: Optional[datetime] = None,
+) -> UrlScanResponse:
+    """Analyze a URL string statically without fetching or visiting it."""
+    if registry.phishing_bundle is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Phishing URL model is not loaded. Run training scripts first.",
+        )
+
+    res = predict_url_with_bundle(url, registry.phishing_bundle)
+
+    log_entry = UrlScanLog(
+        url=url,
+        label=res["label"],
+        risk_percentage=res["risk_percentage"],
+        severity=res["severity"],
+        user_id=user_id,
+        source_ip=source_ip,
+        top_contributions_json=json.dumps([c.model_dump() for c in res["top_5_contributions"]]),
+        created_at=created_at or utc_now(),
+    )
+    db.add(log_entry)
+    db.commit()
+    db.refresh(log_entry)
+
+    return UrlScanResponse(
+        id=log_entry.id,
+        url=url,
+        label=res["label"],
+        verdict=res["verdict"],
+        risk_percentage=res["risk_percentage"],
+        ml_probability=res["ml_probability"],
+        rule_signals=res["rule_signals"],
+        confidence=res["confidence"],
+        severity=res["severity"],
+        user_id=user_id,
+        source_ip=source_ip,
+        top_5_contributions=res["top_5_contributions"],
+        extracted_features=res["extracted_features"],
+    )

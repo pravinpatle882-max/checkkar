@@ -1,0 +1,30 @@
+{
+  "model_key": "login",
+  "model_name": "Suspicious Login Detector",
+  "algorithm": "Isolation Forest + Rules",
+  "accuracy": 0.9342,
+  "precision": 0.8122,
+  "recall": 0.8767,
+  "f1_score": 0.8432,
+  "confusion_matrix": [
+    [
+      852,
+      46
+    ],
+    [
+      28,
+      199
+    ]
+  ],
+  "class_labels": [
+    "Normal",
+    "Suspicious"
+  ],
+  "confusion_matrix_image": "/metrics/login_confusion_matrix.png",
+  "test_samples": 1125,
+  "trained_at": "2026-12-10T16:15:43.818704+00:00",
+  "dataset_rows": 4500,
+  "feature_count": 6,
+  "dataset_source": "login_events.csv",
+  "mean_test_decision_score": 0.1033
+}
