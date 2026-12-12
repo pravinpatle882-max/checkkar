@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import SessionLocal
+from app.logging_config import get_logger
 from app.models import UrlScanLog, utc_now
 from app.schemas import FeatureContribution, UrlScanResponse
 from app.services.cert_transparency import fetch_crt_http, get_cached_crt, save_crt_cache
@@ -31,7 +32,7 @@ from ml.feature_extractors import (
     extract_url_features_with_context,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger("url")
 
 # Shared daemon thread pool so request paths NEVER block past the 2-second overall budget.
 _EXTERNAL_POOL = concurrent.futures.ThreadPoolExecutor(
@@ -507,6 +508,7 @@ def scan_url(
     source_ip: Optional[str] = None,
     created_at: Optional[datetime] = None,
     allow_external: bool = True,
+    owner_user_id: Optional[int] = None,
 ) -> UrlScanResponse:
     """Analyze a URL string statically without visiting it (external intel respects EXTERNAL_LOOKUPS & 2s budget)."""
     if registry.phishing_bundle is None:
@@ -518,6 +520,7 @@ def scan_url(
     res = predict_url_with_bundle(url, registry.phishing_bundle, db=db, allow_external=allow_external)
 
     log_entry = UrlScanLog(
+        owner_user_id=owner_user_id,
         url=url,
         label=res["label"],
         risk_percentage=res["risk_percentage"],
@@ -530,6 +533,7 @@ def scan_url(
     db.add(log_entry)
     db.commit()
     db.refresh(log_entry)
+    logger.info("URL scanned (owner=%s, domain=%s, verdict=%s)", owner_user_id, url, res["verdict"])
 
     return UrlScanResponse(
         id=log_entry.id,

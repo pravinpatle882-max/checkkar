@@ -14,6 +14,41 @@ VALID_HOST_CHARS = re.compile(r"^[A-Za-z0-9.\-_:\[\]/?=&#%@+~!*(),;$']+$")
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 USERNAME_REGEX = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
 
+COMMON_PASSWORDS = {
+    "password",
+    "password123",
+    "password1234",
+    "1234567890",
+    "123456789012",
+    "qwerty12345",
+    "qwertyuiop",
+    "admin12345",
+    "administrator",
+    "letmein123",
+    "welcome123",
+    "changeme123",
+    "cybershield",
+    "cybershield123",
+    "iloveyou12",
+    "passw0rd123",
+    "0000000000",
+    "1111111111",
+    "abcdefghij",
+    "abc1234567",
+}
+
+
+def validate_strong_password(password: str) -> str:
+    """Enforce >= 10 chars and reject well-known weak/common passwords."""
+    if len(password) < 10:
+        raise ValueError("Password must be at least 10 characters long.")
+    lower = password.strip().lower()
+    if lower in COMMON_PASSWORDS:
+        raise ValueError("Password is too common. Choose a less predictable passphrase.")
+    if len(set(password)) <= 2:
+        raise ValueError("Password must not consist of repeated single characters.")
+    return password
+
 
 def _validate_optional_ip(value: Optional[str]) -> Optional[str]:
     if value is None:
@@ -58,7 +93,7 @@ class AuthRegisterRequest(BaseModel):
 
     username: str = Field(..., min_length=3, max_length=64)
     email: str = Field(..., min_length=5, max_length=255)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=10, max_length=128)
 
     @field_validator("username")
     @classmethod
@@ -75,6 +110,11 @@ class AuthRegisterRequest(BaseModel):
         if not EMAIL_REGEX.match(cleaned):
             raise ValueError("Invalid email address.")
         return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        return validate_strong_password(value)
 
 
 class AuthLoginRequest(BaseModel):
@@ -99,15 +139,39 @@ class UserOut(BaseModel):
     username: str
     email: str
     role: str
+    email_verified: bool = False
     created_at: datetime
 
 
 class AuthResponse(BaseModel):
-    """JWT token response returned on register and login."""
+    """Authentication response; tokens live in httpOnly Secure SameSite=Lax cookies."""
 
-    access_token: str
-    token_type: Literal["bearer"] = "bearer"
+    token_type: Literal["cookie", "bearer"] = "cookie"
+    access_token: Optional[str] = None
+    message: str = "Authenticated"
     user: UserOut
+
+
+class EmailVerifyRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=10, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password(cls, value: str) -> str:
+        return validate_strong_password(value)
 
 
 # ---------------------------------------------------------------------------

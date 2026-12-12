@@ -75,6 +75,7 @@ def analyze_network_dataframe(
     user_id: Optional[str] = None,
     source_ip: Optional[str] = None,
     created_at: Optional[datetime] = None,
+    owner_user_id: Optional[int] = None,
 ) -> NetworkAnalyzeResponse:
     """Validate a parsed network DataFrame, run ML + behavioral rules, and persist summary."""
     if registry.network_bundle is None:
@@ -208,6 +209,7 @@ def analyze_network_dataframe(
     threat_breakdown = dict(threat_counter)
 
     log_entry = NetworkAnalysisLog(
+        owner_user_id=owner_user_id,
         filename=filename,
         total_rows=len(findings),
         malicious_rows=len(flagged_rows),
@@ -240,37 +242,84 @@ def analyze_network_dataframe(
     )
 
 
+ALLOWED_CSV_CONTENT_TYPES = {
+    "text/csv",
+    "application/csv",
+    "application/vnd.ms-excel",
+    "text/plain",
+}
+
+
 async def analyze_network_csv(
     file: UploadFile,
     db: Session,
     user_id: Optional[str] = None,
     source_ip: Optional[str] = None,
+    owner_user_id: Optional[int] = None,
 ) -> NetworkAnalyzeResponse:
-    """Parse an uploaded CSV file and delegate to analyze_network_dataframe."""
-    filename = file.filename or "uploaded_logs.csv"
+    """Safely validate and parse an uploaded CSV in memory (max 2 MB, 20,000 rows; never written to disk)."""
+    filename = (file.filename or "uploaded_logs.csv").strip()
     if not filename.lower().endswith(".csv"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file must have a .csv extension.",
         )
 
-    settings = get_settings()
-    raw_bytes = await file.read()
-    max_bytes = settings.max_csv_upload_mb * 1024 * 1024
-    if len(raw_bytes) == 0:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded CSV file is empty.")
-    if len(raw_bytes) > max_bytes:
+    content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
+    if not content_type or content_type not in ALLOWED_CSV_CONTENT_TYPES:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"CSV exceeds maximum allowed size of {settings.max_csv_upload_mb} MB.",
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported content type '{content_type or 'unknown'}'. Upload a valid text/csv file.",
         )
 
+    settings = get_settings()
+    max_bytes = settings.max_csv_upload_mb * 1024 * 1024
+    # Stream-read at most max_bytes + 1 so oversized uploads fail fast without exhausting RAM
+    chunks: List[bytes] = []
+    total_read = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"CSV exceeds maximum allowed size of {settings.max_csv_upload_mb} MB.",
+            )
+        chunks.append(chunk)
+
+    raw_bytes = b"".join(chunks)
+    if len(raw_bytes) == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded CSV file is empty.")
+    if b"\x00" in raw_bytes:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid binary null bytes inside CSV upload.")
+
     try:
-        df = pd.read_csv(io.BytesIO(raw_bytes))
+        raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV must be valid UTF-8 text.") from exc
+
+    max_rows = settings.max_csv_rows
+    try:
+        df = pd.read_csv(io.BytesIO(raw_bytes), nrows=max_rows + 1)
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unable to parse CSV file: {exc}",
         ) from exc
 
-    return analyze_network_dataframe(df, filename=filename, db=db, user_id=user_id, source_ip=source_ip)
+    if len(df) > max_rows:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"CSV exceeds maximum allowed {max_rows:,} rows.",
+        )
+
+    return analyze_network_dataframe(
+        df,
+        filename=filename,
+        db=db,
+        user_id=user_id,
+        source_ip=source_ip,
+        owner_user_id=owner_user_id,
+    )

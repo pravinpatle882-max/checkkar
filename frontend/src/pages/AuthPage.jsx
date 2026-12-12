@@ -1,28 +1,44 @@
-import React, { useState } from "react";
-import { Navigate } from "react-router-dom";
-import { Activity, AlertCircle, Lock, Mail, Shield, Terminal, User } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { Activity, AlertCircle, CheckCircle2, KeyRound, Lock, Mail, Shield, Terminal, User } from "lucide-react";
+import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 
 export default function AuthPage({ initialMode = "login" }) {
   const { isAuthenticated, login, register } = useAuth();
   const toast = useToast();
+  const [searchParams] = useSearchParams();
 
   const [mode, setMode] = useState(initialMode);
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [usernameOrEmail, setUsernameOrEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [tokenInput, setTokenInput] = useState(searchParams.get("token") || "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
 
-  if (isAuthenticated) {
+  useEffect(() => {
+    const qTok = searchParams.get("token") || "";
+    if (qTok) setTokenInput(qTok);
+    if (initialMode === "verify" && qTok) {
+      api
+        .verifyEmail(qTok)
+        .then(() => setInfoMsg("Email verified! You can now sign in."))
+        .catch((err) => setError(err.message || "Verification link invalid or expired."));
+    }
+  }, [initialMode, searchParams]);
+
+  if (isAuthenticated && (mode === "login" || mode === "register")) {
     return <Navigate to="/" replace />;
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    setInfoMsg("");
 
     if (mode === "register") {
       if (username.trim().length < 3) {
@@ -33,25 +49,39 @@ export default function AuthPage({ initialMode = "login" }) {
         setError("Please enter a valid email address.");
         return;
       }
-      if (password.length < 8) {
-        setError("Password must be at least 8 characters.");
+      if (password.length < 10) {
+        setError("Password must be at least 10 characters.");
         return;
       }
-    } else {
+    } else if (mode === "login") {
       if (usernameOrEmail.trim().length < 3 || !password) {
         setError("Enter your username/email and password.");
         return;
       }
+    } else if (mode === "reset" && password.length < 10) {
+      setError("New password must be at least 10 characters.");
+      return;
     }
 
     setSubmitting(true);
     try {
       if (mode === "register") {
         await register(username.trim(), email.trim(), password);
-        toast.success("Account created and signed in.");
-      } else {
+        toast.success("Account created. Check email logs for verification link.");
+      } else if (mode === "login") {
         await login(usernameOrEmail.trim(), password);
         toast.success("Welcome back to CyberShield AI.");
+      } else if (mode === "forgot") {
+        const res = await api.forgotPassword(email.trim());
+        setInfoMsg(res.message || "If an account matches, a reset link has been sent.");
+      } else if (mode === "reset") {
+        await api.resetPassword(tokenInput.trim(), password);
+        setInfoMsg("Password updated. Sign in with your new password.");
+        setMode("login");
+        setPassword("");
+      } else if (mode === "verify") {
+        await api.verifyEmail(tokenInput.trim());
+        setInfoMsg("Email verified successfully.");
       }
     } catch (err) {
       setError(err.message || "Authentication failed.");
@@ -174,6 +204,13 @@ export default function AuthPage({ initialMode = "login" }) {
             </div>
           )}
 
+          {infoMsg && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-300">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{infoMsg}</span>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             {mode === "register" ? (
               <>
@@ -210,6 +247,40 @@ export default function AuthPage({ initialMode = "login" }) {
                   </div>
                 </div>
               </>
+            ) : mode === "forgot" ? (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                  Account Email
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                  <input
+                    type="email"
+                    className="cyber-input pl-10"
+                    placeholder="analyst@cybershield.local"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+            ) : mode === "verify" || mode === "reset" ? (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                  One-Time Token
+                </label>
+                <div className="relative">
+                  <KeyRound className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                  <input
+                    type="text"
+                    className="cyber-input pl-10 font-mono-num"
+                    placeholder="Paste verification or reset token"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
             ) : (
               <div>
                 <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
@@ -229,26 +300,56 @@ export default function AuthPage({ initialMode = "login" }) {
               </div>
             )}
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
-                <input
-                  type="password"
-                  className="cyber-input pl-10"
-                  placeholder={mode === "register" ? "Minimum 8 characters" : "Enter your password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
+            {(mode === "login" || mode === "register" || mode === "reset") && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400">
+                  {mode === "reset" ? "New Password" : "Password"}
+                </label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-500" />
+                  <input
+                    type="password"
+                    className="cyber-input pl-10"
+                    placeholder={mode === "login" ? "Enter your password" : "Minimum 10 characters"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <button type="submit" disabled={submitting} className="btn-primary w-full py-2.5">
-              {submitting ? "Authenticating..." : mode === "login" ? "Sign In to Console" : "Create Account"}
+              {submitting
+                ? "Processing..."
+                : mode === "login"
+                  ? "Sign In to Console"
+                  : mode === "register"
+                    ? "Create Account"
+                    : mode === "forgot"
+                      ? "Send Password Reset Link"
+                      : mode === "reset"
+                        ? "Reset Password"
+                        : "Verify Email"}
             </button>
+
+            <div className="flex flex-wrap justify-between gap-2 pt-1 text-xs text-slate-400">
+              {mode === "login" && (
+                <>
+                  <button type="button" onClick={() => { setMode("forgot"); setError(""); setInfoMsg(""); }} className="hover:text-cyan-400">
+                    Forgot password?
+                  </button>
+                  <button type="button" onClick={() => { setMode("verify"); setError(""); setInfoMsg(""); }} className="hover:text-cyan-400">
+                    Verify email token
+                  </button>
+                </>
+              )}
+              {mode !== "login" && (
+                <button type="button" onClick={() => { setMode("login"); setError(""); setInfoMsg(""); }} className="hover:text-cyan-400">
+                  Back to Sign In
+                </button>
+              )}
+            </div>
           </form>
         </div>
       </div>

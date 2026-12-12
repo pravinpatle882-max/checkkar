@@ -40,9 +40,13 @@ def _report_to_schema(row: IncidentReport) -> IncidentReportOut:
     )
 
 
-async def generate_incident_report(incident_id: int, db: Session) -> IncidentReportOut:
+async def generate_incident_report(incident_id: int, db: Session, owner_user_id: int) -> IncidentReportOut:
     """Create and persist a structured incident report combining ML evidence & explanation."""
-    incident = db.query(CorrelatedIncident).filter(CorrelatedIncident.id == incident_id).first()
+    incident = (
+        db.query(CorrelatedIncident)
+        .filter(CorrelatedIncident.id == incident_id, CorrelatedIncident.owner_user_id == owner_user_id)
+        .first()
+    )
     if not incident:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -52,6 +56,7 @@ async def generate_incident_report(incident_id: int, db: Session) -> IncidentRep
     explanation = await explain_event_or_incident(
         ExplainRequest(event_type="incident", event_id=incident.id),
         db,
+        owner_user_id=owner_user_id,
     )
 
     evidence = {
@@ -82,6 +87,7 @@ async def generate_incident_report(incident_id: int, db: Session) -> IncidentRep
     }
 
     report = IncidentReport(
+        owner_user_id=owner_user_id,
         incident_id=incident.id,
         evidence_json=json.dumps(evidence),
         ml_scores_json=json.dumps(ml_scores),
@@ -95,21 +101,30 @@ async def generate_incident_report(incident_id: int, db: Session) -> IncidentRep
     return _report_to_schema(report)
 
 
-def list_reports(db: Session) -> List[IncidentReportOut]:
-    rows = db.query(IncidentReport).order_by(IncidentReport.created_at.desc(), IncidentReport.id.desc()).all()
+def list_reports(db: Session, owner_user_id: int) -> List[IncidentReportOut]:
+    rows = (
+        db.query(IncidentReport)
+        .filter(IncidentReport.owner_user_id == owner_user_id)
+        .order_by(IncidentReport.created_at.desc(), IncidentReport.id.desc())
+        .all()
+    )
     return [_report_to_schema(r) for r in rows]
 
 
-def get_report(report_id: int, db: Session) -> IncidentReportOut:
-    row = db.query(IncidentReport).filter(IncidentReport.id == report_id).first()
+def get_report(report_id: int, db: Session, owner_user_id: int) -> IncidentReportOut:
+    row = (
+        db.query(IncidentReport)
+        .filter(IncidentReport.id == report_id, IncidentReport.owner_user_id == owner_user_id)
+        .first()
+    )
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Report #{report_id} not found.")
     return _report_to_schema(row)
 
 
-def build_report_pdf(report_id: int, db: Session) -> bytes:
+def build_report_pdf(report_id: int, db: Session, owner_user_id: int) -> bytes:
     """Render an IncidentReport into a polished PDF document using ReportLab."""
-    report = get_report(report_id, db)
+    report = get_report(report_id, db, owner_user_id=owner_user_id)
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(

@@ -1,4 +1,4 @@
-"""User feedback and admin review endpoints for URL scan corrections."""
+"""User feedback (strictly per-user isolated) and admin review endpoints."""
 
 from typing import List, Optional
 
@@ -24,8 +24,12 @@ def submit_feedback(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> FeedbackResponse:
-    """Persist user correction feedback on a scanned URL (starts unreviewed)."""
-    scan = db.query(UrlScanLog).filter(UrlScanLog.id == payload.scan_id).first()
+    """Persist user correction feedback on the user's own scanned URL (starts unreviewed)."""
+    scan = (
+        db.query(UrlScanLog)
+        .filter(UrlScanLog.id == payload.scan_id, UrlScanLog.owner_user_id == current_user.id)
+        .first()
+    )
     if not scan:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -33,6 +37,7 @@ def submit_feedback(
         )
 
     fb = ScanFeedback(
+        owner_user_id=current_user.id,
         scan_id=payload.scan_id,
         user_says=payload.user_says,
         comment=payload.comment.strip() if payload.comment else None,
@@ -54,6 +59,35 @@ def submit_feedback(
         reviewed_at=fb.reviewed_at,
         created_at=fb.created_at,
     )
+
+
+@router.get("/api/feedback", response_model=List[FeedbackResponse])
+def list_my_feedback(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> List[FeedbackResponse]:
+    """Return feedback submissions created strictly by the authenticated user."""
+    rows = (
+        db.query(ScanFeedback)
+        .filter(ScanFeedback.owner_user_id == current_user.id)
+        .order_by(ScanFeedback.created_at.desc(), ScanFeedback.id.desc())
+        .limit(100)
+        .all()
+    )
+    return [
+        FeedbackResponse(
+            id=fb.id,
+            scan_id=fb.scan_id,
+            user_says=fb.user_says,  # type: ignore[arg-type]
+            comment=fb.comment,
+            submitted_by=fb.submitted_by,
+            reviewed=fb.reviewed,
+            reviewed_by=fb.reviewed_by,
+            reviewed_at=fb.reviewed_at,
+            created_at=fb.created_at,
+        )
+        for fb in rows
+    ]
 
 
 @router.get("/api/admin/feedback", response_model=List[AdminFeedbackItem])

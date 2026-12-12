@@ -31,11 +31,11 @@ def _score_to_incident_severity(score: float) -> str:
     return "Low"
 
 
-def _collect_events(db: Session) -> List[Dict[str, Any]]:
-    """Collect normalized events from all three detection tables."""
+def _collect_events(db: Session, owner_user_id: int) -> List[Dict[str, Any]]:
+    """Collect normalized events from all three detection tables scoped to owner_user_id."""
     events: List[Dict[str, Any]] = []
 
-    for u in db.query(UrlScanLog).all():
+    for u in db.query(UrlScanLog).filter(UrlScanLog.owner_user_id == owner_user_id).all():
         ips = {u.source_ip} if u.source_ip else set()
         events.append(
             {
@@ -56,7 +56,7 @@ def _collect_events(db: Session) -> List[Dict[str, Any]]:
             }
         )
 
-    for l in db.query(LoginAnalysisLog).all():
+    for l in db.query(LoginAnalysisLog).filter(LoginAnalysisLog.owner_user_id == owner_user_id).all():
         ips = {l.source_ip} if l.source_ip else set()
         reasons = json.loads(l.reasons_json or "[]")
         events.append(
@@ -81,7 +81,7 @@ def _collect_events(db: Session) -> List[Dict[str, Any]]:
             }
         )
 
-    for n in db.query(NetworkAnalysisLog).all():
+    for n in db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.owner_user_id == owner_user_id).all():
         flagged_ips = json.loads(n.flagged_source_ips_json or "[]")
         ips: Set[str] = {item["src_ip"] for item in flagged_ips if item.get("src_ip")}
         if n.source_ip:
@@ -112,13 +112,17 @@ def _collect_events(db: Session) -> List[Dict[str, Any]]:
     return events
 
 
-def run_correlation(db: Session, window_minutes: Optional[int] = None) -> List[CorrelatedIncidentOut]:
-    """Correlate URL, Login, and Network events sharing user_id or source_ip within time window."""
+def run_correlation(
+    db: Session,
+    owner_user_id: int,
+    window_minutes: Optional[int] = None,
+) -> List[CorrelatedIncidentOut]:
+    """Correlate URL, Login, and Network events owned by `owner_user_id` within time window."""
     settings = get_settings()
     window_mins = window_minutes or settings.correlation_window_minutes
     window_delta = timedelta(minutes=window_mins)
 
-    events = _collect_events(db)
+    events = _collect_events(db, owner_user_id=owner_user_id)
     # Only events that have at least one linking field can be correlated
     linkable = [e for e in events if e["user_id"] or e["source_ips"]]
 
@@ -192,7 +196,7 @@ def run_correlation(db: Session, window_minutes: Optional[int] = None) -> List[C
         window_start = comp[0]["timestamp"]
         window_end = comp[-1]["timestamp"]
         sig = "+".join(f"{e['event_type']}:{e['event_id']}" for e in comp)
-        corr_key = f"{primary_user or primary_ip or 'cluster'}::{sig}"
+        corr_key = f"u{owner_user_id}::{primary_user or primary_ip or 'cluster'}::{sig}"
         seen_keys.add(corr_key)
 
         involved_events = [
@@ -254,8 +258,16 @@ def run_correlation(db: Session, window_minutes: Optional[int] = None) -> List[C
             f"(combined risk {combined_score:.1f}/100)."
         )
 
-        existing = db.query(CorrelatedIncident).filter(CorrelatedIncident.correlation_key == corr_key).first()
+        existing = (
+            db.query(CorrelatedIncident)
+            .filter(
+                CorrelatedIncident.correlation_key == corr_key,
+                CorrelatedIncident.owner_user_id == owner_user_id,
+            )
+            .first()
+        )
         if existing:
+            existing.owner_user_id = owner_user_id
             existing.user_id = primary_user
             existing.source_ip = primary_ip
             existing.window_start = window_start
@@ -269,6 +281,7 @@ def run_correlation(db: Session, window_minutes: Optional[int] = None) -> List[C
             synced_incidents.append(existing)
         else:
             inc = CorrelatedIncident(
+                owner_user_id=owner_user_id,
                 correlation_key=corr_key,
                 user_id=primary_user,
                 source_ip=primary_ip,
@@ -288,7 +301,7 @@ def run_correlation(db: Session, window_minutes: Optional[int] = None) -> List[C
     for inc in synced_incidents:
         db.refresh(inc)
 
-    return list_incidents(db)
+    return list_incidents(db, owner_user_id=owner_user_id)
 
 
 def _incident_to_schema(inc: CorrelatedIncident) -> CorrelatedIncidentOut:
@@ -309,17 +322,25 @@ def _incident_to_schema(inc: CorrelatedIncident) -> CorrelatedIncidentOut:
     )
 
 
-def list_incidents(db: Session) -> List[CorrelatedIncidentOut]:
+def list_incidents(db: Session, owner_user_id: int) -> List[CorrelatedIncidentOut]:
     rows = (
         db.query(CorrelatedIncident)
+        .filter(CorrelatedIncident.owner_user_id == owner_user_id)
         .order_by(CorrelatedIncident.combined_score.desc(), CorrelatedIncident.window_end.desc())
         .all()
     )
     return [_incident_to_schema(r) for r in rows]
 
 
-def get_incident_by_id(incident_id: int, db: Session) -> CorrelatedIncidentOut:
-    row = db.query(CorrelatedIncident).filter(CorrelatedIncident.id == incident_id).first()
+def get_incident_by_id(incident_id: int, db: Session, owner_user_id: int) -> CorrelatedIncidentOut:
+    row = (
+        db.query(CorrelatedIncident)
+        .filter(
+            CorrelatedIncident.id == incident_id,
+            CorrelatedIncident.owner_user_id == owner_user_id,
+        )
+        .first()
+    )
     if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

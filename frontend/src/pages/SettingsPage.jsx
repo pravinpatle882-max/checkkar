@@ -120,6 +120,24 @@ export default function SettingsPage() {
           <div className="rounded-lg bg-slate-100 p-3 dark:bg-slate-900/70">
             <div className="text-xs text-slate-500">Email</div>
             <div className="mt-0.5 truncate font-semibold">{user?.email || "—"}</div>
+            <div className="mt-1 text-[11px]">
+              {user?.email_verified ? (
+                <span className="text-emerald-500 font-medium">Verified</span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    api
+                      .resendVerification(user.email)
+                      .then(() => toast.success("Verification email sent (check console log in dev)."))
+                      .catch((e) => toast.error(e.message || "Unable to send email."))
+                  }
+                  className="text-amber-500 hover:underline"
+                >
+                  Unverified — resend link
+                </button>
+              )}
+            </div>
           </div>
           <div className="rounded-lg bg-slate-100 p-3 dark:bg-slate-900/70">
             <div className="text-xs text-slate-500">Role</div>
@@ -151,45 +169,47 @@ export default function SettingsPage() {
         </button>
       </div>
 
-      {/* Demo Data Management */}
-      <div className="glass-card p-6 space-y-4">
-        <div className="flex items-center gap-2.5">
-          <Database className="h-5 w-5 text-cyan-500" />
-          <div>
-            <h2 className="text-base font-semibold">Live Demo Data Controls</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Seeds 7-day telemetry evaluated by the real ML models plus a Critical 3-layer correlated incident.
-            </p>
+      {/* Demo Data Management (development only) */}
+      {healthInfo?.environment !== "production" && (
+        <div className="glass-card p-6 space-y-4">
+          <div className="flex items-center gap-2.5">
+            <Database className="h-5 w-5 text-cyan-500" />
+            <div>
+              <h2 className="text-base font-semibold">Live Demo Data Controls</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Seeds 7-day telemetry evaluated by the real ML models plus a Critical 3-layer correlated incident.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            <button
+              onClick={handleSeed}
+              disabled={seeding || resetting || reloadingDemo}
+              className="btn-primary"
+            >
+              <Database className="h-4 w-4" />
+              {seeding ? "Seeding Demo Telemetry..." : "Load Demo Data"}
+            </button>
+            <button
+              onClick={handleResetAndReseed}
+              disabled={seeding || resetting || reloadingDemo}
+              className="btn-secondary border-cyan-500/40 text-cyan-600 hover:bg-cyan-500/10 dark:text-cyan-300"
+            >
+              <RefreshCw className={`h-4 w-4 ${reloadingDemo ? "animate-spin" : ""}`} />
+              {reloadingDemo ? "Resetting & Re-seeding..." : "Reset and Re-seed Demo"}
+            </button>
+            <button
+              onClick={() => setConfirmOpen(true)}
+              disabled={seeding || resetting || reloadingDemo}
+              className="btn-secondary border-rose-500/40 text-rose-500 hover:bg-rose-500/10"
+            >
+              <Trash2 className="h-4 w-4" />
+              Reset Data
+            </button>
           </div>
         </div>
-
-        <div className="flex flex-wrap gap-3">
-          <button
-            onClick={handleSeed}
-            disabled={seeding || resetting || reloadingDemo}
-            className="btn-primary"
-          >
-            <Database className="h-4 w-4" />
-            {seeding ? "Seeding Demo Telemetry..." : "Load Demo Data"}
-          </button>
-          <button
-            onClick={handleResetAndReseed}
-            disabled={seeding || resetting || reloadingDemo}
-            className="btn-secondary border-cyan-500/40 text-cyan-600 hover:bg-cyan-500/10 dark:text-cyan-300"
-          >
-            <RefreshCw className={`h-4 w-4 ${reloadingDemo ? "animate-spin" : ""}`} />
-            {reloadingDemo ? "Resetting & Re-seeding..." : "Reset and Re-seed Demo"}
-          </button>
-          <button
-            onClick={() => setConfirmOpen(true)}
-            disabled={seeding || resetting || reloadingDemo}
-            className="btn-secondary border-rose-500/40 text-rose-500 hover:bg-rose-500/10"
-          >
-            <Trash2 className="h-4 w-4" />
-            Reset Data
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* Gemini Note */}
       <div className="glass-card border-cyan-500/25 p-6">
@@ -212,7 +232,7 @@ export default function SettingsPage() {
       <div className="glass-card flex items-center justify-between p-6">
         <div>
           <h2 className="text-base font-semibold">Session</h2>
-          <p className="text-xs text-slate-500">Clear your in-memory and sessionStorage JWT token.</p>
+          <p className="text-xs text-slate-500">Revoke your refresh token and clear httpOnly authentication cookies.</p>
         </div>
         <button
           onClick={logout}

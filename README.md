@@ -152,7 +152,16 @@ Based directly on our Phase 1c out-of-distribution evaluations (`eval_unknown_le
 
 ---
 
-## 8. Limitations and Future Work
+## 8. Phase 2 Security Hardening
+
+Public-beta security controls are documented in detail in [SECURITY.md](SECURITY.md) and include:
+- `ENVIRONMENT=development|production` gate (production disables `/api/demo/*`, `/docs`, `/redoc`, and `/openapi.json`).
+- Minimum 10-char strong password policy, 5-attempt / 15-min account lockout, email verification and password reset (`ConsoleEmailProvider` in dev, `SMTPEmailProvider` in production), `httpOnly; Secure; SameSite=Lax` cookie sessions (`15m` access / `7d` rotating refresh), and double-submit `X-CSRF-Token` validation.
+- Per-IP/user rate limits via `slowapi`, strict per-user data isolation (`owner_user_id`), security response headers (`CSP`, `HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), explicit `ALLOWED_ORIGINS` CORS, `2 MB` / `20,000`-row in-memory CSV upload enforcement, delimited Gemini prompt-injection guards, and log redaction.
+
+---
+
+## 9. Limitations and Future Work
 
 ### Current Limitations
 - **Text-Only + Registered-Domain External Checks:** Phishing detection inspects static URL strings plus optional registered-domain lookups (local feed, Safe Browsing, RDAP age, `crt.sh`). It still does **no live page content/DOM inspection**, **no target TLS handshake**, and **no WHOIS parsing beyond public RDAP**.

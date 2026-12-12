@@ -13,6 +13,7 @@ from app.models import (
     IncidentReport,
     LoginAnalysisLog,
     NetworkAnalysisLog,
+    ScanFeedback,
     UrlScanLog,
 )
 from app.schemas import LoginAnalyzeRequest
@@ -22,8 +23,8 @@ from app.services.network_service import analyze_network_dataframe
 from app.services.url_service import scan_url
 
 
-def seed_demo_data(db: Session) -> Dict[str, Any]:
-    """Populate 7 days of realistic telemetry plus a Critical 3-layer correlated attack chain."""
+def seed_demo_data(db: Session, owner_user_id: int) -> Dict[str, Any]:
+    """Populate 7 days of realistic telemetry plus a Critical 3-layer correlated attack chain for the user."""
     now = datetime.now(timezone.utc)
 
     # 1. Seed 7-day background URL scans (real RF inference)
@@ -41,7 +42,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
     ]
     for day_offset, url, uid, ip in url_samples:
         ts = now - timedelta(days=day_offset, hours=2)
-        scan_url(url, db, user_id=uid, source_ip=ip, created_at=ts, allow_external=False)
+        scan_url(url, db, user_id=uid, source_ip=ip, created_at=ts, allow_external=False, owner_user_id=owner_user_id)
 
     # 2. Seed 7-day background login events (real Isolation Forest + rules)
     login_samples = [
@@ -54,7 +55,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
     ]
     for day_offset, req in login_samples:
         ts = now - timedelta(days=day_offset, hours=1)
-        analyze_login(req, db, created_at=ts)
+        analyze_login(req, db, created_at=ts, owner_user_id=owner_user_id)
 
     # 3. Seed background network captures over the week
     normal_net_df = pd.DataFrame(
@@ -65,7 +66,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
         ],
         columns=["timestamp", "src_ip", "dst_ip", "dst_port", "protocol", "bytes", "duration", "flags"],
     )
-    analyze_network_dataframe(normal_net_df, "baseline_capture_day5.csv", db, user_id="alice.m", source_ip="192.168.1.10", created_at=now - timedelta(days=5, hours=3))
+    analyze_network_dataframe(normal_net_df, "baseline_capture_day5.csv", db, user_id="alice.m", source_ip="192.168.1.10", created_at=now - timedelta(days=5, hours=3), owner_user_id=owner_user_id)
 
     scan_net_df = pd.DataFrame(
         [
@@ -77,7 +78,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
         ],
         columns=["timestamp", "src_ip", "dst_ip", "dst_port", "protocol", "bytes", "duration", "flags"],
     )
-    analyze_network_dataframe(scan_net_df, "perimeter_alert_day2.csv", db, user_id="eve.t", source_ip="203.0.113.55", created_at=now - timedelta(days=2, minutes=45))
+    analyze_network_dataframe(scan_net_df, "perimeter_alert_day2.csv", db, user_id="eve.t", source_ip="203.0.113.55", created_at=now - timedelta(days=2, minutes=45), owner_user_id=owner_user_id)
 
     # 4. Pre-built CRITICAL 3-layer correlated attack chain for `demo.victim` / `185.220.101.45`
     demo_user = "demo.victim"
@@ -91,6 +92,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
         source_ip=demo_ip,
         created_at=now - timedelta(minutes=18),
         allow_external=False,
+        owner_user_id=owner_user_id,
     )
 
     # T-8m (10 mins later): Suspicious login from new country + new device + failed burst
@@ -107,6 +109,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
         ),
         db,
         created_at=now - timedelta(minutes=8),
+        owner_user_id=owner_user_id,
     )
 
     # T-2m: Unusual outbound traffic + backdoor port 4444 from same IP
@@ -127,29 +130,31 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
         user_id=demo_user,
         source_ip=demo_ip,
         created_at=now - timedelta(minutes=2),
+        owner_user_id=owner_user_id,
     )
 
     # Run correlation engine so incidents are persisted immediately
-    incidents = run_correlation(db)
+    incidents = run_correlation(db, owner_user_id=owner_user_id)
     critical_ids = [inc.id for inc in incidents if inc.severity == "Critical"]
 
     return {
         "status": "seeded",
-        "url_scans_total": db.query(UrlScanLog).count(),
-        "login_analyses_total": db.query(LoginAnalysisLog).count(),
-        "network_analyses_total": db.query(NetworkAnalysisLog).count(),
+        "url_scans_total": db.query(UrlScanLog).filter(UrlScanLog.owner_user_id == owner_user_id).count(),
+        "login_analyses_total": db.query(LoginAnalysisLog).filter(LoginAnalysisLog.owner_user_id == owner_user_id).count(),
+        "network_analyses_total": db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.owner_user_id == owner_user_id).count(),
         "correlated_incidents_total": len(incidents),
         "critical_incident_ids": critical_ids,
     }
 
 
-def reset_demo_data(db: Session) -> Dict[str, Any]:
-    """Delete all scan logs, correlated incidents, and reports while preserving user accounts."""
-    deleted_reports = db.query(IncidentReport).delete()
-    deleted_incidents = db.query(CorrelatedIncident).delete()
-    deleted_urls = db.query(UrlScanLog).delete()
-    deleted_logins = db.query(LoginAnalysisLog).delete()
-    deleted_network = db.query(NetworkAnalysisLog).delete()
+def reset_demo_data(db: Session, owner_user_id: int) -> Dict[str, Any]:
+    """Delete scan logs, correlated incidents, feedback, and reports belonging strictly to `owner_user_id`."""
+    deleted_reports = db.query(IncidentReport).filter(IncidentReport.owner_user_id == owner_user_id).delete()
+    deleted_incidents = db.query(CorrelatedIncident).filter(CorrelatedIncident.owner_user_id == owner_user_id).delete()
+    db.query(ScanFeedback).filter(ScanFeedback.owner_user_id == owner_user_id).delete()
+    deleted_urls = db.query(UrlScanLog).filter(UrlScanLog.owner_user_id == owner_user_id).delete()
+    deleted_logins = db.query(LoginAnalysisLog).filter(LoginAnalysisLog.owner_user_id == owner_user_id).delete()
+    deleted_network = db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.owner_user_id == owner_user_id).delete()
     db.commit()
 
     return {

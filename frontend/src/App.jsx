@@ -13,7 +13,14 @@ import ThreatIntelPage from "./pages/ThreatIntelPage";
 import UrlScannerPage from "./pages/UrlScannerPage";
 
 function ProtectedRoute({ children }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, authLoading } = useAuth();
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#050914] text-xs font-mono-num text-cyan-400">
+        Verifying session...
+      </div>
+    );
+  }
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
@@ -25,6 +32,8 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<AuthPage initialMode="login" />} />
       <Route path="/register" element={<AuthPage initialMode="register" />} />
+      <Route path="/verify-email" element={<AuthPage initialMode="verify" />} />
+      <Route path="/reset-password" element={<AuthPage initialMode="reset" />} />
 
       <Route
         element={

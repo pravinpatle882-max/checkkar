@@ -30,24 +30,39 @@ def get_db() -> Generator[Session, None, None]:
 def _ensure_stage2_columns() -> None:
     """Safely add Stage 2 linking/severity columns to existing Stage 1 SQLite tables."""
     migrations = {
+        "users": [
+            ("email_verified", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("failed_login_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("locked_until", "DATETIME"),
+        ],
         "url_scan_logs": [
+            ("owner_user_id", "INTEGER"),
             ("user_id", "VARCHAR(128)"),
             ("source_ip", "VARCHAR(64)"),
             ("severity", "VARCHAR(16) NOT NULL DEFAULT 'low'"),
         ],
         "login_analysis_logs": [
+            ("owner_user_id", "INTEGER"),
             ("user_id", "VARCHAR(128)"),
             ("source_ip", "VARCHAR(64)"),
             ("severity", "VARCHAR(16) NOT NULL DEFAULT 'low'"),
         ],
         "network_analysis_logs": [
+            ("owner_user_id", "INTEGER"),
             ("user_id", "VARCHAR(128)"),
             ("source_ip", "VARCHAR(64)"),
             ("risk_score", "FLOAT NOT NULL DEFAULT 0.0"),
             ("severity", "VARCHAR(16) NOT NULL DEFAULT 'low'"),
             ("flagged_source_ips_json", "TEXT NOT NULL DEFAULT '[]'"),
         ],
+        "correlated_incidents": [
+            ("owner_user_id", "INTEGER"),
+        ],
+        "incident_reports": [
+            ("owner_user_id", "INTEGER"),
+        ],
         "scan_feedback": [
+            ("owner_user_id", "INTEGER"),
             ("reviewed", "BOOLEAN NOT NULL DEFAULT 0"),
             ("reviewed_by", "VARCHAR(64)"),
             ("reviewed_at", "DATETIME"),

@@ -1,63 +1,25 @@
 /**
  * Centralized CyberShield AI HTTP client.
- * - Base URL comes from VITE_API_URL in .env
- * - JWT is stored in memory AND sessionStorage
- * - Automatically attaches Authorization: Bearer <token>
- * - Redirects to /login on HTTP 401 Unauthorized
+ * - Uses httpOnly Secure SameSite=Lax cookies (`credentials: "include"`) — zero JWTs in sessionStorage/localStorage
+ * - Automatically attaches X-CSRF-Token from `cybershield_csrf` cookie on state-changing requests
+ * - Automatically attempts single-flight token refresh via POST /api/auth/refresh on HTTP 401
  */
 
-export const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
-const TOKEN_KEY = "cybershield_jwt";
-const USER_KEY = "cybershield_user";
-
-let memoryToken = typeof window !== "undefined" ? sessionStorage.getItem(TOKEN_KEY) : null;
 let onUnauthorizedCallback = null;
+let refreshPromise = null;
 
 export function setOnUnauthorized(cb) {
   onUnauthorizedCallback = cb;
 }
 
-export function getToken() {
-  if (!memoryToken && typeof window !== "undefined") {
-    memoryToken = sessionStorage.getItem(TOKEN_KEY);
-  }
-  return memoryToken;
-}
-
-export function setAuthSession(token, user) {
-  memoryToken = token;
-  if (typeof window !== "undefined") {
-    if (token) {
-      sessionStorage.setItem(TOKEN_KEY, token);
-    } else {
-      sessionStorage.removeItem(TOKEN_KEY);
-    }
-    if (user) {
-      sessionStorage.setItem(USER_KEY, JSON.stringify(user));
-    } else {
-      sessionStorage.removeItem(USER_KEY);
-    }
-  }
-}
-
-export function getStoredUser() {
-  if (typeof window === "undefined") return null;
-  const raw = sessionStorage.getItem(USER_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-export function clearAuthSession() {
-  memoryToken = null;
-  if (typeof window !== "undefined") {
-    sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(USER_KEY);
-  }
+export function getCsrfToken() {
+  if (typeof document === "undefined") return "";
+  const match = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith("cybershield_csrf="));
+  return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : "";
 }
 
 function extractErrorMessage(data, fallbackStatus) {
@@ -69,25 +31,60 @@ function extractErrorMessage(data, fallbackStatus) {
   return `Request failed (HTTP ${fallbackStatus})`;
 }
 
-async function request(path, options = {}) {
-  const { method = "GET", body, isFormData = false, skipAuthRedirect = false } = options;
-  const headers = {};
-  const token = getToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+async function tryRefreshSession() {
+  if (!refreshPromise) {
+    const headers = {};
+    const csrf = getCsrfToken();
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+    refreshPromise = fetch(`${API_BASE_URL}/api/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      headers,
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
+  return refreshPromise;
+}
+
+async function request(path, options = {}) {
+  const {
+    method = "GET",
+    body,
+    isFormData = false,
+    skipAuthRedirect = false,
+    _retried = false,
+  } = options;
+  const upperMethod = method.toUpperCase();
+  const headers = {};
+
   if (!isFormData && body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
+    const csrf = getCsrfToken();
+    if (csrf) {
+      headers["X-CSRF-Token"] = csrf;
+    }
+  }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    method,
+    method: upperMethod,
+    credentials: "include",
     headers,
     body: isFormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  if (response.status === 401 && !skipAuthRedirect) {
-    clearAuthSession();
+  if (response.status === 401 && !skipAuthRedirect && !path.startsWith("/api/auth/")) {
+    if (!_retried) {
+      const refreshed = await tryRefreshSession();
+      if (refreshed) {
+        return request(path, { ...options, _retried: true });
+      }
+    }
     if (onUnauthorizedCallback) {
       onUnauthorizedCallback();
     } else if (typeof window !== "undefined" && window.location.pathname !== "/login") {
@@ -106,14 +103,12 @@ async function request(path, options = {}) {
 }
 
 export async function downloadPdfBlob(path, filename) {
-  const token = getToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: "include",
   });
 
   if (response.status === 401) {
-    clearAuthSession();
     if (onUnauthorizedCallback) onUnauthorizedCallback();
     throw new Error("Session expired. Please log in again.");
   }
@@ -147,12 +142,28 @@ export async function downloadPdfBlob(path, filename) {
 export const api = {
   health: () => request("/health", { skipAuthRedirect: true }),
 
-  // Auth
+  // Auth (cookie-based access + refresh + email verification/reset)
   register: (payload) =>
     request("/api/auth/register", { method: "POST", body: payload, skipAuthRedirect: true }),
   login: (payload) =>
     request("/api/auth/login", { method: "POST", body: payload, skipAuthRedirect: true }),
-  me: () => request("/api/auth/me"),
+  logout: () =>
+    request("/api/auth/logout", { method: "POST", skipAuthRedirect: true }),
+  refresh: () =>
+    request("/api/auth/refresh", { method: "POST", skipAuthRedirect: true }),
+  me: () => request("/api/auth/me", { skipAuthRedirect: true }),
+  verifyEmail: (token) =>
+    request("/api/auth/verify-email", { method: "POST", body: { token }, skipAuthRedirect: true }),
+  resendVerification: (email) =>
+    request("/api/auth/resend-verification", { method: "POST", body: { email }, skipAuthRedirect: true }),
+  forgotPassword: (email) =>
+    request("/api/auth/forgot-password", { method: "POST", body: { email }, skipAuthRedirect: true }),
+  resetPassword: (token, newPassword) =>
+    request("/api/auth/reset-password", {
+      method: "POST",
+      body: { token, new_password: newPassword },
+      skipAuthRedirect: true,
+    }),
 
   // Detection Layers
   scanUrl: (payload) => request("/api/url/scan", { method: "POST", body: payload }),
@@ -195,7 +206,7 @@ export const api = {
   // Model Metrics
   getModelMetrics: () => request("/api/models/metrics"),
 
-  // Demo Data
+  // Demo Data (development only)
   seedDemo: () => request("/api/demo/seed", { method: "POST" }),
   resetDemo: () => request("/api/demo/reset", { method: "DELETE" }),
 };

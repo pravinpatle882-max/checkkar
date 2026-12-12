@@ -60,6 +60,7 @@ def analyze_login(
     req: LoginAnalyzeRequest,
     db: Session,
     created_at: Optional[datetime] = None,
+    owner_user_id: Optional[int] = None,
 ) -> LoginAnalyzeResponse:
     """Score a login event with Isolation Forest + rule engine and persist the result."""
     if registry.login_bundle is None:
@@ -108,6 +109,7 @@ def analyze_login(
         severity = "low"
 
     log_entry = LoginAnalysisLog(
+        owner_user_id=owner_user_id,
         hour_of_day=req.hour_of_day,
         failed_attempts_10m=req.failed_attempts_10m,
         new_device=req.new_device,

@@ -22,7 +22,8 @@ from app.config import get_settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import User
-from app.services.auth_service import hash_password
+from app.rate_limit import limiter
+from app.services.auth_service import CSRF_COOKIE_NAME, hash_password
 from app.services.threat_intel import ThreatIntelStore
 from app.services.url_service import predict_url_with_bundle
 from ml import retrain
@@ -197,34 +198,38 @@ def test_feedback_requires_admin_review_before_retrain(tmp_path, monkeypatch):
             db.close()
 
     app.dependency_overrides[get_db] = override_db
+    limiter.reset()
     try:
         with TestingSession() as db:
             db.add(
                 User(
                     username="sec_admin",
                     email="admin@example.com",
-                    hashed_password=hash_password("AdminPass123!"),
+                    hashed_password=hash_password("AdminStr0ngPass!2026"),
                     role="admin",
+                    email_verified=True,
                 )
             )
             db.commit()
 
-        with TestClient(app) as client:
-            reg = client.post(
+        with TestClient(app, base_url="https://testserver") as analyst_client, TestClient(
+            app, base_url="https://testserver"
+        ) as admin_client:
+            reg = analyst_client.post(
                 "/api/auth/register",
-                json={"username": "analyst_u", "email": "analyst_u@example.com", "password": "UserPass123!"},
+                json={"username": "analyst_u", "email": "analyst_u@example.com", "password": "UserStr0ngPass!2026"},
             )
             assert reg.status_code == 201
-            analyst_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            analyst_headers = {"X-CSRF-Token": analyst_client.cookies.get(CSRF_COOKIE_NAME, "")}
 
-            admin_login = client.post(
+            admin_login = admin_client.post(
                 "/api/auth/login",
-                json={"username_or_email": "sec_admin", "password": "AdminPass123!"},
+                json={"username_or_email": "sec_admin", "password": "AdminStr0ngPass!2026"},
             )
             assert admin_login.status_code == 200
-            admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+            admin_headers = {"X-CSRF-Token": admin_client.cookies.get(CSRF_COOKIE_NAME, "")}
 
-            scan_resp = client.post(
+            scan_resp = analyst_client.post(
                 "/api/url/scan",
                 headers=analyst_headers,
                 json={"url": "https://example-feedback-test.org/login"},
@@ -232,7 +237,7 @@ def test_feedback_requires_admin_review_before_retrain(tmp_path, monkeypatch):
             assert scan_resp.status_code == 200
             scan_id = scan_resp.json()["id"]
 
-            fb_resp = client.post(
+            fb_resp = analyst_client.post(
                 "/api/feedback",
                 headers=analyst_headers,
                 json={"scan_id": scan_id, "user_says": "safe", "comment": "False positive"},
@@ -242,9 +247,9 @@ def test_feedback_requires_admin_review_before_retrain(tmp_path, monkeypatch):
             assert fb_resp.json()["reviewed"] is False
 
             # Analyst must NOT be able to list or approve admin feedback
-            assert client.get("/api/admin/feedback", headers=analyst_headers).status_code == 403
+            assert analyst_client.get("/api/admin/feedback").status_code == 403
             assert (
-                client.patch(
+                analyst_client.patch(
                     f"/api/admin/feedback/{fb_id}/review",
                     headers=analyst_headers,
                     json={"reviewed": True},
@@ -257,12 +262,12 @@ def test_feedback_requires_admin_review_before_retrain(tmp_path, monkeypatch):
             assert retrain._load_feedback_rows() == []
 
             # Admin lists and approves feedback
-            list_resp = client.get("/api/admin/feedback?reviewed=false", headers=admin_headers)
+            list_resp = admin_client.get("/api/admin/feedback?reviewed=false")
             assert list_resp.status_code == 200
             assert len(list_resp.json()) == 1
             assert list_resp.json()[0]["id"] == fb_id
 
-            rev_resp = client.patch(
+            rev_resp = admin_client.patch(
                 f"/api/admin/feedback/{fb_id}/review",
                 headers=admin_headers,
                 json={"reviewed": True},

@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for CyberShield AI Stage 1 & Stage 2."""
+"""SQLAlchemy ORM models for CyberShield AI (with Phase 2 auth hardening & strict user isolation)."""
 
 from datetime import datetime, timezone
 
@@ -14,7 +14,7 @@ def utc_now() -> datetime:
 
 
 class User(Base):
-    """Registered platform user for JWT authentication."""
+    """Registered platform user with lockout & email verification tracking."""
 
     __tablename__ = "users"
 
@@ -24,15 +24,48 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="analyst", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class RefreshToken(Base):
+    """Persisted refresh token hashes for rotating cookie sessions and revocation."""
+
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class AuthToken(Base):
+    """Single-use hashed tokens for email verification and password reset."""
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    purpose: Mapped[str] = mapped_column(String(32), index=True, nullable=False)  # verify_email | reset_password
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
 class UrlScanLog(Base):
-    """Persisted record of a phishing URL scan."""
+    """Persisted record of a phishing URL scan scoped to owner_user_id."""
 
     __tablename__ = "url_scan_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     url: Mapped[str] = mapped_column(String(2048), nullable=False)
     label: Mapped[str] = mapped_column(String(32), nullable=False)
     risk_percentage: Mapped[float] = mapped_column(Float, nullable=False)
@@ -44,11 +77,14 @@ class UrlScanLog(Base):
 
 
 class LoginAnalysisLog(Base):
-    """Persisted record of a suspicious login evaluation."""
+    """Persisted record of a suspicious login evaluation scoped to owner_user_id."""
 
     __tablename__ = "login_analysis_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     hour_of_day: Mapped[int] = mapped_column(Integer, nullable=False)
     failed_attempts_10m: Mapped[int] = mapped_column(Integer, nullable=False)
     new_device: Mapped[bool] = mapped_column(Boolean, nullable=False)
@@ -65,11 +101,14 @@ class LoginAnalysisLog(Base):
 
 
 class NetworkAnalysisLog(Base):
-    """Persisted summary of a network CSV log analysis."""
+    """Persisted summary of a network CSV log analysis scoped to owner_user_id."""
 
     __tablename__ = "network_analysis_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     total_rows: Mapped[int] = mapped_column(Integer, nullable=False)
     malicious_rows: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -83,11 +122,14 @@ class NetworkAnalysisLog(Base):
 
 
 class CorrelatedIncident(Base):
-    """Multi-layer correlated security incident linking URL, Login, and Network events."""
+    """Multi-layer correlated security incident scoped to owner_user_id."""
 
     __tablename__ = "correlated_incidents"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     correlation_key: Mapped[str] = mapped_column(String(160), unique=True, index=True, nullable=False)
     user_id: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
     source_ip: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
@@ -103,11 +145,14 @@ class CorrelatedIncident(Base):
 
 
 class IncidentReport(Base):
-    """Generated incident report with ML evidence and AI/template explanation."""
+    """Generated incident report with ML evidence and AI/template explanation scoped to owner_user_id."""
 
     __tablename__ = "incident_reports"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     incident_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("correlated_incidents.id", ondelete="CASCADE"), index=True, nullable=False
     )
@@ -140,6 +185,9 @@ class ScanFeedback(Base):
     __tablename__ = "scan_feedback"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     scan_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("url_scan_logs.id", ondelete="CASCADE"), index=True, nullable=False
     )

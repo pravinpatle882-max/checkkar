@@ -20,10 +20,11 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def get_url_history(db: Session, page: int, page_size: int) -> PaginatedResponse:
-    total = db.query(UrlScanLog).count()
+def get_url_history(db: Session, page: int, page_size: int, owner_user_id: int) -> PaginatedResponse:
+    base_q = db.query(UrlScanLog).filter(UrlScanLog.owner_user_id == owner_user_id)
+    total = base_q.count()
     rows = (
-        db.query(UrlScanLog)
+        base_q
         .order_by(UrlScanLog.created_at.desc(), UrlScanLog.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -52,10 +53,11 @@ def get_url_history(db: Session, page: int, page_size: int) -> PaginatedResponse
     )
 
 
-def get_login_history(db: Session, page: int, page_size: int) -> PaginatedResponse:
-    total = db.query(LoginAnalysisLog).count()
+def get_login_history(db: Session, page: int, page_size: int, owner_user_id: int) -> PaginatedResponse:
+    base_q = db.query(LoginAnalysisLog).filter(LoginAnalysisLog.owner_user_id == owner_user_id)
+    total = base_q.count()
     rows = (
-        db.query(LoginAnalysisLog)
+        base_q
         .order_by(LoginAnalysisLog.created_at.desc(), LoginAnalysisLog.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -89,10 +91,11 @@ def get_login_history(db: Session, page: int, page_size: int) -> PaginatedRespon
     )
 
 
-def get_network_history(db: Session, page: int, page_size: int) -> PaginatedResponse:
-    total = db.query(NetworkAnalysisLog).count()
+def get_network_history(db: Session, page: int, page_size: int, owner_user_id: int) -> PaginatedResponse:
+    base_q = db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.owner_user_id == owner_user_id)
+    total = base_q.count()
     rows = (
-        db.query(NetworkAnalysisLog)
+        base_q
         .order_by(NetworkAnalysisLog.created_at.desc(), NetworkAnalysisLog.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -125,12 +128,12 @@ def get_network_history(db: Session, page: int, page_size: int) -> PaginatedResp
     )
 
 
-def get_dashboard_summary(db: Session) -> DashboardSummaryResponse:
-    """Compute aggregated metrics, 7-day trend, and 0-100 security health score."""
-    url_logs = db.query(UrlScanLog).all()
-    login_logs = db.query(LoginAnalysisLog).all()
-    net_logs = db.query(NetworkAnalysisLog).all()
-    incidents = db.query(CorrelatedIncident).all()
+def get_dashboard_summary(db: Session, owner_user_id: int) -> DashboardSummaryResponse:
+    """Compute aggregated metrics, 7-day trend, and 0-100 security health score for the authenticated user."""
+    url_logs = db.query(UrlScanLog).filter(UrlScanLog.owner_user_id == owner_user_id).all()
+    login_logs = db.query(LoginAnalysisLog).filter(LoginAnalysisLog.owner_user_id == owner_user_id).all()
+    net_logs = db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.owner_user_id == owner_user_id).all()
+    incidents = db.query(CorrelatedIncident).filter(CorrelatedIncident.owner_user_id == owner_user_id).all()
 
     total_scans = len(url_logs) + len(login_logs) + len(net_logs)
     severity_counts = Counter({"critical": 0, "high": 0, "medium": 0, "low": 0})
@@ -226,11 +229,17 @@ def get_dashboard_summary(db: Session) -> DashboardSummaryResponse:
     )
 
 
-def get_recent_alerts(db: Session, limit: int = 20) -> List[Dict[str, Any]]:
-    """Return newest threat alerts across all layers plus correlated incidents."""
+def get_recent_alerts(db: Session, owner_user_id: int, limit: int = 20) -> List[Dict[str, Any]]:
+    """Return newest threat alerts across all layers plus correlated incidents for the authenticated user."""
     alerts: List[Dict[str, Any]] = []
 
-    for u in db.query(UrlScanLog).filter(UrlScanLog.label == "phishing").order_by(UrlScanLog.created_at.desc()).limit(limit).all():
+    for u in (
+        db.query(UrlScanLog)
+        .filter(UrlScanLog.owner_user_id == owner_user_id, UrlScanLog.label == "phishing")
+        .order_by(UrlScanLog.created_at.desc())
+        .limit(limit)
+        .all()
+    ):
         alerts.append(
             {
                 "event_type": "url",
@@ -245,7 +254,13 @@ def get_recent_alerts(db: Session, limit: int = 20) -> List[Dict[str, Any]]:
             }
         )
 
-    for l in db.query(LoginAnalysisLog).filter(LoginAnalysisLog.anomaly_flag.is_(True)).order_by(LoginAnalysisLog.created_at.desc()).limit(limit).all():
+    for l in (
+        db.query(LoginAnalysisLog)
+        .filter(LoginAnalysisLog.owner_user_id == owner_user_id, LoginAnalysisLog.anomaly_flag.is_(True))
+        .order_by(LoginAnalysisLog.created_at.desc())
+        .limit(limit)
+        .all()
+    ):
         reasons = json.loads(l.reasons_json or "[]")
         alerts.append(
             {
@@ -261,7 +276,13 @@ def get_recent_alerts(db: Session, limit: int = 20) -> List[Dict[str, Any]]:
             }
         )
 
-    for n in db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.malicious_rows > 0).order_by(NetworkAnalysisLog.created_at.desc()).limit(limit).all():
+    for n in (
+        db.query(NetworkAnalysisLog)
+        .filter(NetworkAnalysisLog.owner_user_id == owner_user_id, NetworkAnalysisLog.malicious_rows > 0)
+        .order_by(NetworkAnalysisLog.created_at.desc())
+        .limit(limit)
+        .all()
+    ):
         alerts.append(
             {
                 "event_type": "network",
@@ -276,7 +297,13 @@ def get_recent_alerts(db: Session, limit: int = 20) -> List[Dict[str, Any]]:
             }
         )
 
-    for inc in db.query(CorrelatedIncident).order_by(CorrelatedIncident.window_end.desc()).limit(limit).all():
+    for inc in (
+        db.query(CorrelatedIncident)
+        .filter(CorrelatedIncident.owner_user_id == owner_user_id)
+        .order_by(CorrelatedIncident.window_end.desc())
+        .limit(limit)
+        .all()
+    ):
         alerts.append(
             {
                 "event_type": "incident",

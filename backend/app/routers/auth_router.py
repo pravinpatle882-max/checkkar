@@ -1,26 +1,78 @@
-"""Authentication endpoints for user registration and JWT login."""
+"""Authentication, cookie rotation, email verification, and password reset endpoints."""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
-from app.schemas import AuthLoginRequest, AuthRegisterRequest, AuthResponse, UserOut
-from app.services.auth_service import authenticate_user, get_current_user, register_user
+from app.rate_limit import limiter
+from app.schemas import (
+    AuthLoginRequest,
+    AuthRegisterRequest,
+    AuthResponse,
+    EmailVerifyRequest,
+    ForgotPasswordRequest,
+    ResendVerificationRequest,
+    ResetPasswordRequest,
+    UserOut,
+)
+from app.services.auth_service import (
+    authenticate_user,
+    complete_password_reset,
+    get_current_user,
+    logout_session,
+    register_user,
+    request_password_reset,
+    resend_verification_email,
+    rotate_refresh_session,
+    verify_email_token,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: AuthRegisterRequest, db: Session = Depends(get_db)) -> AuthResponse:
-    """Register a new analyst account with bcrypt-hashed password and return JWT."""
-    return register_user(payload, db)
+@limiter.limit("3/hour")
+def register(
+    request: Request,
+    response: Response,
+    payload: AuthRegisterRequest,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    """Register a new analyst account with password policy and httpOnly cookie session."""
+    return register_user(payload, db, response)
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(payload: AuthLoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
-    """Authenticate an existing user and return a signed JWT access token."""
-    return authenticate_user(payload, db)
+@limiter.limit("5/minute")
+def login(
+    request: Request,
+    response: Response,
+    payload: AuthLoginRequest,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    """Authenticate an existing user (with 5-attempt lockout) and set httpOnly cookies."""
+    return authenticate_user(payload, db, response)
+
+
+@router.post("/refresh", response_model=AuthResponse)
+def refresh_tokens(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    """Rotate refresh cookie and issue a fresh 15-minute access cookie."""
+    return rotate_refresh_session(request, response, db)
+
+
+@router.post("/logout")
+def logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Revoke refresh token in database and clear authentication cookies."""
+    return logout_session(request, response, db)
 
 
 @router.get("/me", response_model=UserOut)
@@ -31,5 +83,48 @@ def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
         username=current_user.username,
         email=current_user.email,
         role=current_user.role,
+        email_verified=bool(current_user.email_verified),
         created_at=current_user.created_at,
     )
+
+
+@router.post("/verify-email")
+def verify_email(payload: EmailVerifyRequest, db: Session = Depends(get_db)) -> dict:
+    """Confirm an email address with a single-use verification token."""
+    return verify_email_token(payload.token, db)
+
+
+@router.post("/resend-verification")
+@limiter.limit("3/hour")
+def resend_verification(
+    request: Request,
+    response: Response,
+    payload: ResendVerificationRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Resend a verification email if the account exists and is unverified."""
+    return resend_verification_email(payload.email, db)
+
+
+@router.post("/forgot-password")
+@limiter.limit("5/minute")
+def forgot_password(
+    request: Request,
+    response: Response,
+    payload: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Send a password reset link via the configured email provider."""
+    return request_password_reset(payload.email, db)
+
+
+@router.post("/reset-password")
+@limiter.limit("5/minute")
+def reset_password(
+    request: Request,
+    response: Response,
+    payload: ResetPasswordRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Reset account password using a single-use token."""
+    return complete_password_reset(payload.token, payload.new_password, db)

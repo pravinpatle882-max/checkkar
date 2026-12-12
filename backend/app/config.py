@@ -21,10 +21,28 @@ class Settings(BaseSettings):
     app_secret_key: str = ""
     jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 720
+
+    # Short-lived access token + refresh token (stored in httpOnly Secure SameSite=Lax cookies)
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
+    jwt_expire_minutes: int = 15
+    cookie_secure: bool = True
+
+    # Account lockout & email verification/reset
+    max_failed_login_attempts: int = 5
+    lockout_minutes: int = 15
+    email_backend: str = "console"
+    frontend_url: str = "http://localhost:5173"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "noreply@cybershield.local"
+
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'cybershield.db').as_posix()}"
-    allowed_origins: str = "http://localhost:5173"
-    max_csv_upload_mb: int = 5
+    allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    max_csv_upload_mb: int = 2
+    max_csv_rows: int = 20000
 
     # Gemini AI explanation config (key must live only in .env)
     gemini_api_key: str = ""
@@ -54,6 +72,11 @@ class Settings(BaseSettings):
     )
 
     @property
+    def is_production(self) -> bool:
+        """Return True when ENVIRONMENT is explicitly set to production."""
+        return self.environment.strip().lower() == "production"
+
+    @property
     def effective_jwt_secret(self) -> str:
         """Return JWT signing key from environment (.env), falling back to app_secret_key."""
         secret = self.jwt_secret_key or self.app_secret_key
@@ -68,8 +91,11 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> List[str]:
-        """Parse comma-separated CORS origins."""
-        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+        """Parse explicit comma-separated CORS origins, rejecting wildcards."""
+        origins = [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+        if any("*" in o for o in origins):
+            raise ValueError("Wildcard CORS origins ('*') are forbidden. Specify explicit origins in ALLOWED_ORIGINS.")
+        return origins
 
 
 @lru_cache

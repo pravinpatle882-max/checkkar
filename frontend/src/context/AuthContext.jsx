@@ -1,48 +1,61 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  api,
-  clearAuthSession,
-  getStoredUser,
-  getToken,
-  setAuthSession,
-  setOnUnauthorized,
-} from "../api/client";
+import { api, setOnUnauthorized } from "../api/client";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const navigate = useNavigate();
-  const [token, setToken] = useState(() => getToken());
-  const [user, setUser] = useState(() => getStoredUser());
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
   useEffect(() => {
     setOnUnauthorized(() => {
-      setToken(null);
       setUser(null);
       navigate("/login", { replace: true });
     });
+
+    let active = true;
+    api
+      .me()
+      .then((u) => {
+        if (active) setUser(u);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [navigate]);
 
   const login = async (usernameOrEmail, password) => {
     const res = await api.login({ username_or_email: usernameOrEmail, password });
-    setAuthSession(res.access_token, res.user);
-    setToken(res.access_token);
     setUser(res.user);
     return res;
   };
 
   const register = async (username, email, password) => {
     const res = await api.register({ username, email, password });
-    setAuthSession(res.access_token, res.user);
-    setToken(res.access_token);
     setUser(res.user);
     return res;
   };
 
-  const logout = () => {
-    clearAuthSession();
-    setToken(null);
+  const refreshUser = async () => {
+    const u = await api.me();
+    setUser(u);
+    return u;
+  };
+
+  const logout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore network failure during logout cleanup
+    }
     setUser(null);
     navigate("/login", { replace: true });
   };
@@ -50,11 +63,12 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider
       value={{
-        token,
         user,
-        isAuthenticated: Boolean(token),
+        authLoading,
+        isAuthenticated: Boolean(user),
         login,
         register,
+        refreshUser,
         logout,
       }}
     >

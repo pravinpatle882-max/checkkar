@@ -1,4 +1,4 @@
-"""Demo seed and reset endpoints for live presentations."""
+"""Demo seed and reset endpoints for development presentations (disabled in production)."""
 
 from typing import Any, Dict
 
@@ -16,16 +16,16 @@ router = APIRouter(prefix="/api/demo", tags=["Demo Data"])
 @router.post("/seed")
 def demo_seed(
     db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Seed 7 days of ML-evaluated events plus a Critical 3-layer correlated incident."""
-    return seed_demo_data(db)
+    """Seed 7 days of ML-evaluated events plus a Critical 3-layer attack chain for the current user."""
+    return seed_demo_data(db, owner_user_id=current_user.id)
 
 
 @router.delete("/reset")
 def demo_reset(
     db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Clear all telemetry logs, correlated incidents, and generated reports."""
-    return reset_demo_data(db)
+    """Clear telemetry logs, correlated incidents, and reports owned by the current user."""
+    return reset_demo_data(db, owner_user_id=current_user.id)
