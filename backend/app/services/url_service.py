@@ -1,4 +1,4 @@
-"""Static Phishing URL detection with hybrid ML + rules and local RF explainability."""
+"""Static Phishing URL detection with hybrid ML, Threat Intel, RDAP domain age, and local explainability."""
 
 from __future__ import annotations
 
@@ -14,7 +14,10 @@ from sqlalchemy.orm import Session
 
 from app.models import UrlScanLog, utc_now
 from app.schemas import FeatureContribution, UrlScanResponse
+from app.services.cert_transparency import get_earliest_cert_days
+from app.services.domain_age import get_domain_age_days
 from app.services.model_loader import registry
+from app.services.threat_intel import check_threat_intelligence
 from ml.feature_extractors import (
     PROTECTED_BRANDS,
     SUSPICIOUS_KEYWORDS,
@@ -64,8 +67,11 @@ def apply_hybrid_url_rules(
     ml_probability_pct: float,
     features: Dict[str, float],
     context: Dict[str, object],
+    threat_intel_hits: Optional[Dict[str, object]] = None,
+    domain_age_days: Optional[int] = None,
+    earliest_cert_days: Optional[int] = None,
 ) -> Tuple[float, List[str]]:
-    """Adjust raw ML phishing probability with transparent domain, hyphen & corroboration rules."""
+    """Adjust raw ML probability using domain, hyphen, Threat Intel, RDAP age, and corroboration rules."""
     risk = float(ml_probability_pct)
     signals: List[str] = []
 
@@ -151,11 +157,35 @@ def apply_hybrid_url_rules(
         signals.append("High-risk TLD combined with phishing keywords")
         corroborating_rule_fired = True
 
-    # (c) Corroboration Rule: require BOTH high ML score (>= 50%) AND >= 1 rule signal for >70% Phishing verdict
+    # (c) Domain Age (RDAP) & Certificate Transparency signals
+    if domain_age_days is not None and features["is_trusted_domain"] == 0.0:
+        if domain_age_days < 30:
+            risk = max(risk + 35.0, 76.0)
+            signals.append(f"Domain registered less than 30 days ago ({domain_age_days}d)")
+            corroborating_rule_fired = True
+        elif domain_age_days < 180:
+            risk = min(100.0, risk + 15.0)
+            signals.append(f"Domain registered less than 180 days ago ({domain_age_days}d)")
+            corroborating_rule_fired = True
+
+    if earliest_cert_days is not None and earliest_cert_days < 30 and features["is_trusted_domain"] == 0.0:
+        if domain_age_days is None or domain_age_days >= 30:
+            risk = min(100.0, risk + 12.0)
+            signals.append(f"TLS certificate first issued less than 30 days ago ({earliest_cert_days}d)")
+            corroborating_rule_fired = True
+
+    # (d) Corroboration Rule: ML-only high score on unknown domain caps at 69% (Suspicious)
     if risk > 70.0 and (not corroborating_rule_fired or ml_probability_pct < 50.0) and features["is_trusted_domain"] == 0.0:
         risk = 69.0
         if not corroborating_rule_fired:
             signals.append("Unknown domain, ML-only assessment")
+
+    # (e) Threat Intelligence feed overrides (local OpenPhish feed / Google Safe Browsing)
+    if threat_intel_hits and threat_intel_hits.get("is_listed"):
+        risk = max(risk, 96.0)
+        for sig in threat_intel_hits.get("signals", []):
+            if sig not in signals:
+                signals.append(sig)
 
     final_risk = round(float(np.clip(risk, 0.0, 100.0)), 2)
     if not signals:
@@ -193,8 +223,13 @@ def _compute_rf_contributions(clf, feature_row: np.ndarray, feature_names: List[
     return {name: float(contributions[idx]) for idx, name in enumerate(feature_names)}
 
 
-def predict_url_with_bundle(url: str, bundle: dict) -> dict:
-    """Pure static prediction + hybrid adjustment + Saabas contributions (reused by eval & API)."""
+def predict_url_with_bundle(
+    url: str,
+    bundle: dict,
+    db: Optional[Session] = None,
+    allow_external: bool = False,
+) -> dict:
+    """Static prediction + Threat Intel + RDAP + crt.sh + hybrid rules + Saabas contributions."""
     clf = bundle["model"]
     explainer_rf = bundle.get("explainer_model", clf)
     feature_names: List[str] = bundle.get("feature_names", URL_FEATURE_NAMES)
@@ -205,7 +240,34 @@ def predict_url_with_bundle(url: str, bundle: dict) -> dict:
     probs = clf.predict_proba(X_df)[0]
     ml_probability = round(float(probs[1]) * 100.0, 2)
 
-    risk_percentage, rule_signals = apply_hybrid_url_rules(ml_probability, features, context)
+    reg_domain = str(context.get("registered_domain") or "")
+    data_sources: List[str] = ["ML", "rules"]
+
+    # Local phishing feed + optional Google Safe Browsing (registered domain only)
+    intel_res = check_threat_intelligence(url, reg_domain, allow_external=allow_external)
+    for ds in intel_res.get("data_sources", []):
+        if ds not in data_sources:
+            data_sources.append(ds)
+
+    domain_age_days: Optional[int] = None
+    earliest_cert_days: Optional[int] = None
+    if db is not None:
+        domain_age_days, rdap_ran = get_domain_age_days(reg_domain, db, allow_external=allow_external)
+        if rdap_ran:
+            data_sources.append("RDAP")
+
+        earliest_cert_days, crt_ran = get_earliest_cert_days(reg_domain, db, allow_external=allow_external)
+        if crt_ran:
+            data_sources.append("crt.sh")
+
+    risk_percentage, rule_signals = apply_hybrid_url_rules(
+        ml_probability,
+        features,
+        context,
+        threat_intel_hits=intel_res,
+        domain_age_days=domain_age_days,
+        earliest_cert_days=earliest_cert_days,
+    )
     label = "phishing" if risk_percentage >= 50.0 else "legitimate"
     verdict = risk_to_verdict(risk_percentage)
     confidence = round(max(risk_percentage, 100.0 - risk_percentage), 2)
@@ -232,6 +294,8 @@ def predict_url_with_bundle(url: str, bundle: dict) -> dict:
         "risk_percentage": risk_percentage,
         "ml_probability": ml_probability,
         "rule_signals": rule_signals,
+        "data_sources": data_sources,
+        "domain_age_days": domain_age_days,
         "confidence": confidence,
         "severity": severity,
         "top_5_contributions": top_5,
@@ -245,15 +309,16 @@ def scan_url(
     user_id: Optional[str] = None,
     source_ip: Optional[str] = None,
     created_at: Optional[datetime] = None,
+    allow_external: bool = True,
 ) -> UrlScanResponse:
-    """Analyze a URL string statically without fetching or visiting it."""
+    """Analyze a URL string statically without visiting it (external intel uses registered domain only)."""
     if registry.phishing_bundle is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Phishing URL model is not loaded. Run training scripts first.",
         )
 
-    res = predict_url_with_bundle(url, registry.phishing_bundle)
+    res = predict_url_with_bundle(url, registry.phishing_bundle, db=db, allow_external=allow_external)
 
     log_entry = UrlScanLog(
         url=url,
@@ -277,6 +342,8 @@ def scan_url(
         risk_percentage=res["risk_percentage"],
         ml_probability=res["ml_probability"],
         rule_signals=res["rule_signals"],
+        data_sources=res["data_sources"],
+        domain_age_days=res["domain_age_days"],
         confidence=res["confidence"],
         severity=res["severity"],
         user_id=user_id,

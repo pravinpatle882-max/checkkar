@@ -167,12 +167,33 @@ class UrlScanResponse(BaseModel):
     risk_percentage: float = Field(..., ge=0.0, le=100.0)
     ml_probability: float = Field(..., ge=0.0, le=100.0)
     rule_signals: List[str]
+    data_sources: List[str]
+    domain_age_days: Optional[int] = None
     confidence: float = Field(..., ge=0.0, le=100.0)
     severity: str
     user_id: Optional[str] = None
     source_ip: Optional[str] = None
     top_5_contributions: List[FeatureContribution]
     extracted_features: Dict[str, float]
+
+
+class FeedbackRequest(BaseModel):
+    """User correction feedback for a URL scan result."""
+
+    scan_id: int = Field(..., ge=1)
+    user_says: Literal["safe", "phishing"]
+    comment: Optional[str] = Field(None, max_length=1000)
+
+
+class FeedbackResponse(BaseModel):
+    """Persisted feedback confirmation."""
+
+    id: int
+    scan_id: int
+    user_says: Literal["safe", "phishing"]
+    comment: Optional[str] = None
+    submitted_by: Optional[str] = None
+    created_at: datetime
 
 
 class LoginAnalyzeRequest(BaseModel):

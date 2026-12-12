@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, Bot, FilePlus2, Link2, RefreshCw, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Bot, FilePlus2, Flag, Link2, RefreshCw, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -39,6 +39,10 @@ export default function UrlScannerPage() {
   const [explaining, setExplaining] = useState(false);
   const [explanation, setExplanation] = useState(null);
   const [generatingReport, setGeneratingReport] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackChoice, setFeedbackChoice] = useState("safe");
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
   const [history, setHistory] = useState({ items: [], total: 0, page: 1, total_pages: 1 });
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -79,7 +83,10 @@ export default function UrlScannerPage() {
       };
       const res = await api.scanUrl(payload);
       setResult(res);
-      toast.success(`URL scan complete: ${res.label.toUpperCase()} (${res.risk_percentage}% risk)`);
+      setFeedbackOpen(false);
+      setFeedbackComment("");
+      setFeedbackChoice(res.label === "phishing" ? "safe" : "phishing");
+      toast.success(`URL scan complete: ${res.verdict || res.label.toUpperCase()} (${res.risk_percentage}% risk)`);
       loadHistory(1);
     } catch (err) {
       toast.error(err.message || "URL scan failed.");
@@ -99,6 +106,26 @@ export default function UrlScannerPage() {
       toast.error(err.message || "Failed to generate explanation.");
     } finally {
       setExplaining(false);
+    }
+  };
+
+  const handleFeedbackSubmit = async (e) => {
+    e.preventDefault();
+    if (!result) return;
+    setSubmittingFeedback(true);
+    try {
+      await api.submitFeedback({
+        scan_id: result.id,
+        user_says: feedbackChoice,
+        comment: feedbackComment.trim() || null,
+      });
+      toast.success("Thank you! Feedback saved for future retraining.");
+      setFeedbackOpen(false);
+      setFeedbackComment("");
+    } catch (err) {
+      toast.error(err.message || "Failed to submit feedback.");
+    } finally {
+      setSubmittingFeedback(false);
     }
   };
 
@@ -197,7 +224,7 @@ export default function UrlScannerPage() {
         {scanning && (
           <div className="mt-4 space-y-2 rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-3">
             <div className="flex items-center justify-between text-xs font-mono-num text-cyan-400">
-              <span>Extracting 17 static URL features &amp; running Random Forest...</span>
+              <span>Extracting 24 static URL features &amp; running Hybrid ML + Threat Intel...</span>
               <span>SAFE STATIC MODE</span>
             </div>
             <div className="relative h-1.5 overflow-hidden rounded-full bg-slate-800">
@@ -251,6 +278,22 @@ export default function UrlScannerPage() {
                 </div>
               )}
 
+              {Array.isArray(result.data_sources) && result.data_sources.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Sources:
+                  </span>
+                  {result.data_sources.map((src, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded border border-slate-300/80 bg-slate-100 px-2 py-0.5 font-mono-num text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
+                    >
+                      {src}
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="my-4">
                 <RiskGauge value={result.risk_percentage} label="Final Risk" mode="risk" size={156} />
               </div>
@@ -264,6 +307,14 @@ export default function UrlScannerPage() {
                     </span>
                   </div>
                 )}
+                <div className="flex justify-between rounded bg-slate-100 px-3 py-1.5 dark:bg-slate-900/70">
+                  <span>Domain Age (RDAP)</span>
+                  <span className="font-mono-num font-semibold text-slate-900 dark:text-white">
+                    {result.domain_age_days !== null && result.domain_age_days !== undefined
+                      ? `${result.domain_age_days} days`
+                      : "Unknown"}
+                  </span>
+                </div>
                 <div className="flex justify-between rounded bg-slate-100 px-3 py-1.5 dark:bg-slate-900/70">
                   <span>Model Confidence</span>
                   <span className="font-mono-num font-semibold text-slate-900 dark:text-white">
@@ -289,6 +340,67 @@ export default function UrlScannerPage() {
                   {generatingReport ? "Working..." : "Generate Report"}
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setFeedbackOpen((o) => !o)}
+                className="mt-2.5 inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-cyan-500"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                Report wrong result
+              </button>
+
+              {feedbackOpen && (
+                <form
+                  onSubmit={handleFeedbackSubmit}
+                  className="mt-3 w-full space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-left text-xs dark:border-slate-800 dark:bg-slate-900/70"
+                >
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">
+                    What should this URL be marked as?
+                  </div>
+                  <div className="flex gap-3">
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="user_says"
+                        value="safe"
+                        checked={feedbackChoice === "safe"}
+                        onChange={(e) => setFeedbackChoice(e.target.value)}
+                      />
+                      Safe
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name="user_says"
+                        value="phishing"
+                        checked={feedbackChoice === "phishing"}
+                        onChange={(e) => setFeedbackChoice(e.target.value)}
+                      />
+                      Phishing
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    className="cyber-input py-1.5 text-xs"
+                    placeholder="Optional comment..."
+                    value={feedbackComment}
+                    onChange={(e) => setFeedbackComment(e.target.value)}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFeedbackOpen(false)}
+                      className="btn-secondary py-1 px-2.5 text-xs"
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={submittingFeedback} className="btn-primary py-1 px-3 text-xs">
+                      {submittingFeedback ? "Saving..." : "Submit"}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             {/* Top 5 Feature Contributions Bar Chart */}

@@ -41,7 +41,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
     ]
     for day_offset, url, uid, ip in url_samples:
         ts = now - timedelta(days=day_offset, hours=2)
-        scan_url(url, db, user_id=uid, source_ip=ip, created_at=ts)
+        scan_url(url, db, user_id=uid, source_ip=ip, created_at=ts, allow_external=False)
 
     # 2. Seed 7-day background login events (real Isolation Forest + rules)
     login_samples = [
@@ -90,6 +90,7 @@ def seed_demo_data(db: Session) -> Dict[str, Any]:
         user_id=demo_user,
         source_ip=demo_ip,
         created_at=now - timedelta(minutes=18),
+        allow_external=False,
     )
 
     # T-8m (10 mins later): Suspicious login from new country + new device + failed burst

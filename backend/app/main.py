@@ -15,6 +15,7 @@ from app.routers import (
     dashboard_router,
     demo_router,
     explain_router,
+    feedback_router,
     history_router,
     incidents_router,
     login_router,
@@ -25,16 +26,18 @@ from app.routers import (
 )
 from app.schemas import HealthResponse
 from app.services.model_loader import registry
+from app.services.threat_intel import threat_intel_service
 
 settings = get_settings()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize SQLite tables and load ML models at server startup."""
+    """Initialize SQLite tables, load ML models, and load local phishing feed at startup."""
     init_db()
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     registry.load_all()
+    threat_intel_service.load_local_feed()
     yield
 
 
@@ -67,6 +70,7 @@ app.include_router(incidents_router.router)
 app.include_router(explain_router.router)
 app.include_router(reports_router.router)
 app.include_router(demo_router.router)
+app.include_router(feedback_router.router)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])

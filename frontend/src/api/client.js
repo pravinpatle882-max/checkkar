@@ -156,6 +156,8 @@ export const api = {
 
   // Detection Layers
   scanUrl: (payload) => request("/api/url/scan", { method: "POST", body: payload }),
+  submitFeedback: (payload) => request("/api/feedback", { method: "POST", body: payload }),
+  submitFeedback: (payload) => request("/api/feedback", { method: "POST", body: payload }),
   analyzeLogin: (payload) => request("/api/login/analyze", { method: "POST", body: payload }),
   analyzeNetwork: (formData) =>
     request("/api/network/analyze", { method: "POST", body: formData, isFormData: true }),
@@ -181,8 +183,9 @@ export const api = {
       { method: "POST" }
     ),
 
-  // AI Explanation
+  // AI Explanation & Feedback
   explain: (payload) => request("/api/explain", { method: "POST", body: payload }),
+  submitFeedback: (payload) => request("/api/feedback", { method: "POST", body: payload }),
 
   // Reports
   generateReport: (incidentId) =>

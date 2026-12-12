@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.0-flash"
     gemini_timeout_seconds: float = 8.0
 
+    # Phase 1 Threat Intel & Domain Age external lookups
+    google_safe_browsing_api_key: str = ""
+    enable_external_intel: bool = True
+    external_lookup_timeout_seconds: float = 3.0
+    domain_cache_ttl_hours: int = 24
+
     # Multi-layer correlation engine weights & time window
     correlation_window_minutes: int = 30
     corr_weight_url: float = 0.35

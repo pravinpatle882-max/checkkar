@@ -1,0 +1,17 @@
+# Local OpenPhish-style phishing URL feed (one URL per line)
+# Loaded into memory at FastAPI startup; matched by exact URL and registered domain.
+https://verify-paypal-resolution-portal-991.xyz/auth/login.php
+http://login-apple-id-support-center.top/icloud/verify
+https://secure-chase-bank-alert-2026.click/session/unlock
+http://microsoft-office365-renew-license.work/oauth/token
+https://netbanking-sbi-kyc-update-alert.buzz/customer/otp
+https://amazon-prime-account-suspended-992.icu/billing/confirm
+http://netflix-payment-declined-update-card.support/renew
+https://dhl-express-parcel-customs-fee-884.monster/track/pay
+http://wellsfargo-security-verification-step2.site/auth
+https://binance-airdrop-wallet-connect-2026.rest/claim
+http://198.51.100.212/webscr/paypal/signin.php
+https://bit.ly/phish-feed-demo-99412
+https://tinyurl.com/feed-known-phish-8821
+https://facebook-copyright-appeal-form-2026.cam/meta/review
+https://whatsapp-web-session-expired-relink.loan/qr/auth

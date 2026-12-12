@@ -102,17 +102,32 @@ See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the full 5-minute spoken walkthrough 
 - **Model Comparison (Identical 80/20 Split, `30,000` test samples):**
   - Calibrated Random Forest: `91.92%` accuracy, `0.9238` precision, `0.9137` recall, `0.9187` F1.
   - **Calibrated HistGradientBoosting (Winner):** **`92.23%`** accuracy, `0.9264` precision, `0.9175` recall, **`0.9219`** F1.
-- **Two Separate Evaluation Sets:**
-  - `manual_test_urls.csv` (`40` URLs — **used during rule tuning**): **40/40** correct (`0` wrong; all 20 legitimate=`Safe`, all 20 phishing=`Phishing`).
-  - `holdout_urls.csv` (`40` new URLs — **untouched holdout, never tuned against**, `25` non-top-10k legitimate + `15` phishing): **39/40** label match (all 15 phishing=`Phishing`, 24/25 legitimate=`Safe`, and `recharts.org` downgraded to **`Suspicious` at `69.0%`** via the corroboration rule).
+- **Two Separate Tuning/Holdout Sets + One Frozen Final Set:**
+  - `manual_test_urls.csv` (`40` URLs — **used during rule tuning**): **40/40** correct (`0` wrong).
+  - `holdout_urls.csv` (`40` URLs — **untouched holdout, never tuned against**): **39/40** label match (`recharts.org` downgraded to `Suspicious` at `69.0%`).
+  - `final_test_urls.csv` (`100` URLs — **frozen Phase 1 evaluation, never tuned against**, `50` legitimate including unknown small sites + `50` recent phishing not in `known_phishing_urls.txt`): **97/100** correct (`50/50` phishing caught; `0/50` legitimate falsely marked `Phishing`; `3` unknown legitimate URLs landed in `Suspicious` `52–69%`).
+
+## 6. Phase 1 Public-Beta Upgrade (`public-beta` Branch)
+
+- **Threat Intelligence Layer (`backend/app/services/threat_intel.py`):**
+  - Loads `backend/ml/data/known_phishing_urls.txt` into memory at startup (matched by exact URL and registered domain).
+  - Optional Google Safe Browsing Lookup v4 (`GOOGLE_SAFE_BROWSING_API_KEY` in `.env`, `3s` timeout, skips silently if key is missing or call fails).
+- **RDAP Domain Age & Optional Certificate Transparency (`domain_age.py`, `cert_transparency.py`):**
+  - Queries public RDAP (`https://rdap.org/domain/<registered_domain>`, `3s` timeout) and optionally `crt.sh` (`2s` timeout), cached for **24 hours** in SQLite (`domain_intel_cache`).
+  - Emits `"Domain registered less than 30 days ago"` (strong) or `"less than 180 days"` (mild) and returns `domain_age_days` (`null` if unknown).
+- **Scanner Privacy & Safety:** Never visits or connects to the scanned URL itself; external lookups send **only the extracted registered domain** (never paths or query strings). Everything works offline when keys/network are unavailable.
+- **`data_sources` & User Feedback (`POST /api/feedback`):**
+  - URL scan responses include `data_sources` (checks that actually ran: `ML`, `rules`, `local feed`, `Safe Browsing`, `RDAP`, `crt.sh`) displayed as chips in the UI, plus a **Report wrong result** button saving corrections to `scan_feedback`.
+- **Scheduled Retraining (`backend/ml/retrain.py`):**
+  - Run `python -m ml.retrain` (or `python ml/retrain.py --feed-url <url>`) to merge fresh feeds + analyst feedback, rebuild the dataset, and retrain the winning model.
 
 ---
 
-## 6. Limitations and Future Work
+## 7. Limitations and Future Work
 
 ### Current Limitations
-- **Text-Only URL Analysis:** Phishing detection relies strictly on static URL string inspection (`urllib.parse`, entropy, edit distance, offline Tranco top 10k). It has **no domain age, no page content/DOM inspection, no SSL certificate validation, and no WHOIS data**.
-- **Mixed / Synthetic Data for Login & Network Layers:** While the Phishing URL model now trains on 50,000 real/Tranco-backed URLs, the Login and Network models still use synthetic training datasets (`login_events.csv`, `network_logs_train.csv`).
+- **Text-Only + Registered-Domain External Checks:** Phishing detection inspects static URL strings plus optional registered-domain lookups (local feed, Safe Browsing, RDAP age, `crt.sh`). It still does **no live page content/DOM inspection**, **no target TLS handshake**, and **no WHOIS parsing beyond public RDAP**.
+- **Mixed / Synthetic Data for Login & Network Layers:** While the Phishing URL model now trains on 150,000 real/Tranco-backed URLs, the Login and Network models still use synthetic training datasets (`login_events.csv`, `network_logs_train.csv`).
 - **Hand-Set Rule & Correlation Weights:** The URL hybrid rule adjustments, deterministic login rule points, and multi-layer correlation weights (`0.35 / 0.35 / 0.30` plus `+15 / +30` bonus) are manually tuned heuristics rather than learned meta-weights.
 - **No Real-Time Packet Capture:** Network analysis inspects uploaded CSV log batches (`POST /api/network/analyze`) rather than streaming live packets (`libpcap`/`Zeek`/NetFlow).
 - **Single-Node SQLite Storage:** Suitable for local demos and single-host evaluation, not distributed SOC ingestion.

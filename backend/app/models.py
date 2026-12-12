@@ -118,3 +118,32 @@ class IncidentReport(Base):
     severity: Mapped[str] = mapped_column(String(16), nullable=False)
     recommended_actions_json: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class DomainIntelCache(Base):
+    """24-hour cache of RDAP domain age and crt.sh earliest certificate date per registered domain."""
+
+    __tablename__ = "domain_intel_cache"
+
+    domain: Mapped[str] = mapped_column(String(255), primary_key=True, index=True)
+    domain_age_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    registered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    earliest_cert_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    crt_checked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    rdap_checked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ScanFeedback(Base):
+    """Analyst feedback on URL scan predictions for continuous dataset retraining."""
+
+    __tablename__ = "scan_feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    scan_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("url_scan_logs.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_says: Mapped[str] = mapped_column(String(16), nullable=False)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

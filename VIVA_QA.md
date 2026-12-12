@@ -45,8 +45,9 @@ Because per-`src_ip` aggregations span flows within a capture window, `train_net
 ### 14. What are the exact evaluation metrics of your three models?
 Measured on held-out test sets (`ml/metrics/*.json`):
 - **Phishing URL (Calibrated HistGradientBoosting + Hybrid Rules, 30,000 length-matched test rows):** Accuracy `92.23%`, Precision `92.64%`, Recall `91.75%`, F1 `92.19%` (beating Calibrated Random Forest at `91.92%` acc / `0.9187` F1).
-  - `manual_test_urls.csv` (`40` URLs, **used during rule tuning**): **40/40** correct (`Safe` / `Phishing`).
-  - `holdout_urls.csv` (`40` new URLs, **untouched holdout never used for tuning**, 25 non-top-10k legitimate + 15 phishing): **39/40** label match (`1` unknown legitimate site `recharts.org` downgraded to **`Suspicious` at `69%`** via the corroboration rule; all 15 phishing=`Phishing`).
+  - `manual_test_urls.csv` (`40` URLs, **used during rule tuning**): **40/40** correct.
+  - `holdout_urls.csv` (`40` URLs, **untouched holdout never used for tuning**): **39/40** label match (`recharts.org` downgraded to `Suspicious` at `69%`).
+  - `final_test_urls.csv` (`100` URLs, **frozen Phase 1 evaluation never tuned against**, 50 legitimate including small unknown sites + 50 phishing not in `known_phishing_urls.txt`): **97/100** correct (`50/50` phishing caught; `0/50` legitimate marked `Phishing`; `3` unknown legitimate URLs landed in `Suspicious`).
 - **Suspicious Login (Isolation Forest + Rules, 1,125 test rows):** Accuracy `93.42%`, Precision `81.22%`, Recall `87.67%`, F1 `84.32%`.
 - **Network Log Analyzer (Random Forest, 1,300 test rows):** Accuracy `96.00%`, Precision `96.15%`, Recall `85.62%`, F1 `90.58%`.
 
@@ -67,7 +68,7 @@ ML models make **100% of the detection, scoring, and severity decisions**. Gemin
 ### 19. How is security implemented across the backend and frontend?
 Passwords are salted and hashed with `bcrypt`. Authentication uses HS256 JWTs (`python-jose`) protecting all `/api/*` routes except `/health` and `/api/auth/*`. The React client stores the JWT in memory + `sessionStorage` (cleared on logout or `401`), CORS is restricted to `http://localhost:5173`, inputs are validated via Pydantic, and secrets live only in `.env`.
 
-### 20. What are the main limitations of this project?
-1. URL detection is **text-only** (no domain age, no live page content/DOM inspection, no SSL certificate validation, and no WHOIS lookup).
-2. Login and Network models are trained on synthetic datasets rather than live enterprise SOC logs, and rule/correlation weights are hand-tuned heuristics.
-3. Network analysis operates on uploaded CSV batches rather than real-time live packet capture (e.g., `pcap`/NetFlow streaming).
+### 20. What Phase 1 public-beta additions protect privacy and enable continuous improvement?
+1. **Threat Intel + Privacy:** Queries local `known_phishing_urls.txt` (in-memory) and optional Google Safe Browsing Lookup (`GOOGLE_SAFE_BROWSING_API_KEY`, 3s timeout) plus RDAP domain age (`rdap.org`, 24h SQLite cache) and optional `crt.sh`—sending **only the registered domain**, never full URL paths or query strings, and never visiting the scanned target.
+2. **Feedback & Retraining:** Users can report misclassifications via `POST /api/feedback` (`scan_feedback` table), and `python -m ml.retrain` rebuilds the dataset from fresh feeds + analyst feedback and retrains the model.
+3. **Remaining Limitations:** No live page DOM/content inspection, no target TLS connections, synthetic Login/Network training data, and CSV-only network analysis.

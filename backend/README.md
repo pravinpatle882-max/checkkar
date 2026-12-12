@@ -34,6 +34,9 @@ python -m ml.prepare_real_dataset
 python -m ml.train_phishing_model
 python -m ml.evaluate_manual_urls
 
+# Or run the scheduled full feed + feedback retrain pipeline
+python -m ml.retrain
+
 # Or generate synthetic login/network datasets and train all 3 models
 python -m ml.train_all
 
