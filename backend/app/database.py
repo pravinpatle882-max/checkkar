@@ -19,6 +19,8 @@ def build_engine(database_url: str) -> Engine:
     normalized = database_url.strip()
     if normalized.startswith("postgres://"):
         normalized = "postgresql://" + normalized[len("postgres://") :]
+    if normalized.startswith("postgresql://"):
+        normalized = "postgresql+psycopg://" + normalized[len("postgresql://") :]
 
     if normalized.lower().startswith("sqlite"):
         return create_engine(

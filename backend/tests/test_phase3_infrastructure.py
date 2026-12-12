@@ -18,7 +18,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.config import Settings, get_settings
-from app.database import Base, get_db, run_alembic_migrations
+from app.database import Base, build_engine, get_db, run_alembic_migrations
 from app.logging_config import SanitizingLogFilter, configure_logging, init_sentry
 from app.main import app, create_app
 from app.models import User
@@ -78,7 +78,7 @@ def test_alembic_initial_migration_creates_all_tables_and_normalizes_postgres_ur
 
     env_db = (os.getenv("DATABASE_URL") or "").strip()
     if env_db.startswith(("postgresql://", "postgres://")):
-        pg_eng = create_engine(s.build_engine(env_db).url if hasattr(s, "build_engine") else env_db.replace("postgres://", "postgresql://", 1))
+        pg_eng = build_engine(env_db)
         try:
             pg_tables = set(inspect(pg_eng).get_table_names())
             assert {"alembic_version", "users", "url_scan_logs", "scan_feedback"}.issubset(pg_tables)
