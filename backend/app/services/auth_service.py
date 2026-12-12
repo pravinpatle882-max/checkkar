@@ -10,7 +10,8 @@ from typing import Optional
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -423,7 +424,7 @@ def get_current_user(
         if user_id_raw is None:
             raise ValueError("Missing subject claim")
         user_id = int(user_id_raw)
-    except (JWTError, ValueError) as exc:
+    except (PyJWTError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token.",

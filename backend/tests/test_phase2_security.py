@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import re
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -17,7 +21,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.logging_config import SanitizingLogFilter, sanitize_log_text
 from app.main import app, create_app
@@ -463,3 +467,94 @@ def test_log_sanitization_never_leaks_secrets_or_full_urls():
     assert SanitizingLogFilter().filter(rec)
     assert "MySecret123" not in rec.msg
     assert "[domain:evil-domain.xyz]" in rec.msg
+
+
+def test_pyjwt_rejects_expired_tampered_and_wrong_algorithm_tokens(isolated_clients):
+    make_client, _ = isolated_clients
+    c = make_client()
+    reg = c.post(
+        "/api/auth/register",
+        json={
+            "username": "jwt_user",
+            "email": "jwt_user@example.com",
+            "password": "Str0ngJwt!Password2026",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = reg.json()["user"]["id"]
+
+    # Extract valid cookie JWT and verify claims & 15-min expiry window
+    valid_token = c.cookies.get(ACCESS_COOKIE_NAME)
+    assert valid_token
+    settings = get_settings()
+    decoded = jwt.decode(valid_token, settings.effective_jwt_secret, algorithms=[settings.jwt_algorithm])
+    assert decoded["sub"] == str(user_id)
+    assert decoded["username"] == "jwt_user"
+    assert decoded["role"] == "analyst"
+    assert decoded["type"] == "access"
+    assert 840 <= (decoded["exp"] - decoded["iat"]) <= 960
+
+    c_anon = make_client()
+    assert c_anon.get("/api/auth/me", headers={"Authorization": f"Bearer {valid_token}"}).status_code == 200
+
+    # 1. Expired token
+    past = datetime.now(timezone.utc) - timedelta(minutes=20)
+    expired_tok = jwt.encode(
+        {
+            "sub": str(user_id),
+            "username": "jwt_user",
+            "role": "analyst",
+            "type": "access",
+            "iat": int((past - timedelta(minutes=5)).timestamp()),
+            "exp": int(past.timestamp()),
+        },
+        settings.effective_jwt_secret,
+        algorithm=settings.jwt_algorithm,
+    )
+    assert c_anon.get("/api/auth/me", headers={"Authorization": f"Bearer {expired_tok}"}).status_code == 401
+
+    # 2. Tampered payload token (alter role to admin with original signature)
+    hdr_b64, pay_b64, sig_b64 = valid_token.split(".")
+    pad = "=" * (-len(pay_b64) % 4)
+    tampered_claims = json.loads(base64.urlsafe_b64decode((pay_b64 + pad).encode("ascii")))
+    tampered_claims["role"] = "admin"
+    tampered_pay_b64 = (
+        base64.urlsafe_b64encode(json.dumps(tampered_claims, separators=(",", ":")).encode("utf-8"))
+        .decode("ascii")
+        .rstrip("=")
+    )
+    tampered_tok = f"{hdr_b64}.{tampered_pay_b64}.{sig_b64}"
+    assert c_anon.get("/api/auth/me", headers={"Authorization": f"Bearer {tampered_tok}"}).status_code == 401
+
+    # 3. Wrong-algorithm token: alg=none unsigned JWT
+    now = datetime.now(timezone.utc)
+    none_hdr = base64.urlsafe_b64encode(b'{"alg":"none","typ":"JWT"}').decode("ascii").rstrip("=")
+    none_pay = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "sub": str(user_id),
+                    "type": "access",
+                    "iat": int(now.timestamp()),
+                    "exp": int((now + timedelta(minutes=15)).timestamp()),
+                }
+            ).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    none_tok = f"{none_hdr}.{none_pay}."
+    assert c_anon.get("/api/auth/me", headers={"Authorization": f"Bearer {none_tok}"}).status_code == 401
+
+    # 4. Wrong-algorithm token: signed with HS512 when server enforces HS256
+    hs512_tok = jwt.encode(
+        {
+            "sub": str(user_id),
+            "type": "access",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=15)).timestamp()),
+        },
+        settings.effective_jwt_secret,
+        algorithm="HS512",
+    )
+    assert c_anon.get("/api/auth/me", headers={"Authorization": f"Bearer {hs512_tok}"}).status_code == 401

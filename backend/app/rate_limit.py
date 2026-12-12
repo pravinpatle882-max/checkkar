@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from fastapi import Request
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
@@ -25,7 +26,7 @@ def user_rate_limit_key(request: Request) -> str:
             sub = payload.get("sub")
             if sub:
                 return f"user:{sub}"
-        except JWTError:
+        except PyJWTError:
             pass
 
     return f"ip:{get_remote_address(request)}"

@@ -66,7 +66,7 @@ npm install
 npm run dev
 ```
 
-- Frontend URL: http://127.0.0.1:5173
+- Frontend URL: http://localhost:5173
 
 ---
 
@@ -78,7 +78,7 @@ Double-click `cybershield-ai\start.bat` (or run `.\start.bat` from `cybershield-
 
 ## 4. Live Examiner Demo Flow
 
-1. Open http://127.0.0.1:5173 and register/sign in on the split-screen Auth console.
+1. Open http://localhost:5173 and register/sign in on the split-screen Auth console.
 2. Go to **Settings** → click **Load Demo Data** (seeds 7-day telemetry using real ML models + a Critical 3-layer attack chain).
 3. Go to **Dashboard** to view KPI cards, Security Health gauge, 7-day trend, severity donut, and recent alerts.
 4. Go to **URL Scanner**, try a phishing sample, inspect the top-5 feature contributions chart, click **Explain with AI**, and check the **Gemini / Template** badge.
@@ -158,6 +158,36 @@ Public-beta security controls are documented in detail in [SECURITY.md](SECURITY
 - `ENVIRONMENT=development|production` gate (production disables `/api/demo/*`, `/docs`, `/redoc`, and `/openapi.json`).
 - Minimum 10-char strong password policy, 5-attempt / 15-min account lockout, email verification and password reset (`ConsoleEmailProvider` in dev, `SMTPEmailProvider` in production), `httpOnly; Secure; SameSite=Lax` cookie sessions (`15m` access / `7d` rotating refresh), and double-submit `X-CSRF-Token` validation.
 - Per-IP/user rate limits via `slowapi`, strict per-user data isolation (`owner_user_id`), security response headers (`CSP`, `HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), explicit `ALLOWED_ORIGINS` CORS, `2 MB` / `20,000`-row in-memory CSV upload enforcement, delimited Gemini prompt-injection guards, and log redaction.
+
+### Deployment note: cookies
+
+Because authentication uses `httpOnly; Secure; SameSite=Lax` cookies (`cybershield_access`, `cybershield_refresh`) and a double-submit `cybershield_csrf` cookie, **the frontend and backend must share a site (same parent registrable domain) or use a same-origin reverse-proxy rewrite for `/api`, `/health`, and `/metrics`**:
+- Browsers **do not send `SameSite=Lax` cookies on cross-site `fetch()` / XHR API calls** (for example, hosting the React app on `app.vercel.app` while calling `api.onrender.com` directly will silently omit auth and CSRF cookies and cause `401` / `403` errors).
+- **Recommended deployment topologies:**
+  1. **Reverse-proxy rewrite (simplest):** Serve both the built frontend and FastAPI under the same origin (e.g., Nginx, Caddy, Cloudflare, or Vercel `rewrites`) forwarding `/api/*`, `/health`, and `/metrics/*` to FastAPI, with `VITE_API_URL=` empty (the default used by `vite.config.js` in dev).
+  2. **Same parent domain over HTTPS:** Host `https://app.yourdomain.com` and `https://api.yourdomain.com` behind HTTPS so they share the same registrable site (`yourdomain.com`), and list `https://app.yourdomain.com` in `ALLOWED_ORIGINS`.
+
+### Running OWASP ZAP Baseline Scan Locally
+
+GitHub Actions (`.github/workflows/security-ci.yml`) runs a non-blocking OWASP ZAP baseline scan (`ghcr.io/zaproxy/zaproxy:stable zap-baseline.py`) against the FastAPI server on every push/PR to `main` or `public-beta` and uploads `zap-report.html` / `zap-report.json`.
+
+To run the same scan locally with Docker while FastAPI is running on port `8000`:
+
+```powershell
+# Windows / macOS Docker Desktop (use host.docker.internal to reach localhost:8000)
+mkdir -Force zap-reports
+docker run --rm -v "${PWD}\zap-reports:/zap/wrk/:rw" ghcr.io/zaproxy/zaproxy:stable `
+  zap-baseline.py -t http://host.docker.internal:8000/health -r zap-report.html -J zap-report.json -I
+```
+
+```bash
+# Linux (direct host networking)
+mkdir -p zap-reports
+docker run --rm --network host -v "$(pwd)/zap-reports:/zap/wrk/:rw" ghcr.io/zaproxy/zaproxy:stable \
+  zap-baseline.py -t http://127.0.0.1:8000/health -r zap-report.html -J zap-report.json -I
+```
+
+Open `zap-reports/zap-report.html` afterwards to inspect any passive alerts or header recommendations.
 
 ---
 
