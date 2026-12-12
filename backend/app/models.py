@@ -135,7 +135,7 @@ class DomainIntelCache(Base):
 
 
 class ScanFeedback(Base):
-    """Analyst feedback on URL scan predictions for continuous dataset retraining."""
+    """Analyst feedback on URL scan predictions; requires admin review before retraining."""
 
     __tablename__ = "scan_feedback"
 
@@ -146,4 +146,7 @@ class ScanFeedback(Base):
     user_says: Mapped[str] = mapped_column(String(16), nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

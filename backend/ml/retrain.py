@@ -72,7 +72,7 @@ def _refresh_feed_from_url(feed_url: str) -> int:
 
 
 def _load_feedback_rows() -> List[Tuple[str, str]]:
-    """Read verified analyst feedback corrections from SQLite if available."""
+    """Read ONLY admin-reviewed analyst feedback corrections from SQLite."""
     if not DB_PATH.exists():
         return []
     try:
@@ -82,6 +82,7 @@ def _load_feedback_rows() -> List[Tuple[str, str]]:
             SELECT u.url, f.user_says
             FROM scan_feedback f
             JOIN url_scan_logs u ON u.id = f.scan_id
+            WHERE f.reviewed = 1
             """
         ).fetchall()
         conn.close()

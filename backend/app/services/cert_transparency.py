@@ -3,7 +3,7 @@
 PRIVACY & SAFETY:
     - Queries ONLY `https://crt.sh/?q=<registered_domain>&output=json`.
     - Never opens a TLS connection to the target website itself.
-    - Skips silently if crt.sh is slow (>2.0s), returns an error, or is unavailable.
+    - Skips silently if crt.sh is slow, returns an error, or is unavailable.
 """
 
 from __future__ import annotations
@@ -28,29 +28,28 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def get_earliest_cert_days(
-    reg_domain: str,
-    db: Session,
-    allow_external: bool = True,
-) -> Tuple[Optional[int], bool]:
-    """Return `(earliest_cert_age_days, crt_ran)` using 24h cache or crt.sh JSON query."""
-    if not reg_domain or _is_ip_hostname(reg_domain) or "." not in reg_domain:
-        return None, False
-
-    settings = get_settings()
+def get_cached_crt(reg_domain: str, db: Optional[Session]) -> Tuple[bool, Optional[int]]:
+    """Return `(cache_hit, earliest_cert_days)` from 24h SQLite cache."""
+    if db is None or not reg_domain or _is_ip_hostname(reg_domain) or "." not in reg_domain:
+        return False, None
+    ttl = timedelta(hours=get_settings().domain_cache_ttl_hours)
     now = datetime.now(timezone.utc)
-    ttl = timedelta(hours=settings.domain_cache_ttl_hours)
-
     cached = db.query(DomainIntelCache).filter(DomainIntelCache.domain == reg_domain).first()
     if cached and cached.crt_checked and (now - _ensure_utc(cached.checked_at)) < ttl:
-        return cached.earliest_cert_days, True
+        return True, cached.earliest_cert_days
+    return False, None
 
-    if not allow_external or not settings.enable_external_intel:
+
+def fetch_crt_http(reg_domain: str, timeout_seconds: Optional[float] = None) -> Tuple[Optional[int], bool]:
+    """Thread-safe pure-HTTP crt.sh lookup (no DB access). Returns `(earliest_days, succeeded)`."""
+    settings = get_settings()
+    if not reg_domain or _is_ip_hostname(reg_domain) or "." not in reg_domain or not settings.external_lookups_enabled:
         return None, False
 
+    timeout = float(timeout_seconds or settings.external_lookup_timeout_seconds)
     crt_url = f"https://crt.sh/?q={reg_domain}&output=json"
     try:
-        with httpx.Client(timeout=2.0) as client:
+        with httpx.Client(timeout=timeout) as client:
             resp = client.get(crt_url, headers={"Accept": "application/json"})
             if resp.status_code != 200:
                 return None, False
@@ -62,6 +61,7 @@ def get_earliest_cert_days(
     if not isinstance(entries, list) or len(entries) == 0:
         return None, False
 
+    now = datetime.now(timezone.utc)
     dates = []
     for entry in entries[:250]:
         raw_dt = entry.get("not_before") or entry.get("entry_timestamp")
@@ -74,19 +74,50 @@ def get_earliest_cert_days(
             continue
 
     earliest_days = max(0, (now - min(dates)).days) if dates else None
+    return earliest_days, True
 
+
+def save_crt_cache(reg_domain: str, earliest_days: Optional[int], db: Optional[Session]) -> None:
+    """Persist crt.sh earliest certificate age into 24h DomainIntelCache."""
+    if db is None or not reg_domain:
+        return
+    now = datetime.now(timezone.utc)
+    cached = db.query(DomainIntelCache).filter(DomainIntelCache.domain == reg_domain).first()
     if cached:
         cached.earliest_cert_days = earliest_days
         cached.crt_checked = True
         cached.checked_at = now
     else:
-        cached = DomainIntelCache(
-            domain=reg_domain,
-            earliest_cert_days=earliest_days,
-            crt_checked=True,
-            checked_at=now,
+        db.add(
+            DomainIntelCache(
+                domain=reg_domain,
+                earliest_cert_days=earliest_days,
+                crt_checked=True,
+                checked_at=now,
+            )
         )
-        db.add(cached)
     db.commit()
 
+
+def get_earliest_cert_days(
+    reg_domain: str,
+    db: Optional[Session],
+    allow_external: bool = True,
+) -> Tuple[Optional[int], bool]:
+    """Return `(earliest_cert_age_days, crt_ran)` using 24h cache or crt.sh JSON query."""
+    if not reg_domain or _is_ip_hostname(reg_domain) or "." not in reg_domain:
+        return None, False
+
+    hit, cached_days = get_cached_crt(reg_domain, db)
+    if hit:
+        return cached_days, True
+
+    if not allow_external or not get_settings().external_lookups_enabled:
+        return None, False
+
+    earliest_days, succeeded = fetch_crt_http(reg_domain)
+    if not succeeded:
+        return None, False
+
+    save_crt_cache(reg_domain, earliest_days, db)
     return earliest_days, True

@@ -1,8 +1,10 @@
-"""Static Phishing URL detection with hybrid ML, Threat Intel, RDAP domain age, and local explainability."""
+"""Static Phishing URL detection with hybrid ML, bounded parallel external intel, and local explainability."""
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import logging
 import re
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -12,18 +14,29 @@ import pandas as pd
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
+from app.database import SessionLocal
 from app.models import UrlScanLog, utc_now
 from app.schemas import FeatureContribution, UrlScanResponse
-from app.services.cert_transparency import get_earliest_cert_days
-from app.services.domain_age import get_domain_age_days
+from app.services.cert_transparency import fetch_crt_http, get_cached_crt, save_crt_cache
+from app.services.domain_age import fetch_rdap_http, get_cached_rdap, save_rdap_cache
 from app.services.model_loader import registry
-from app.services.threat_intel import check_threat_intelligence
+from app.services.threat_intel import check_google_safe_browsing, check_threat_intelligence
 from ml.feature_extractors import (
     PROTECTED_BRANDS,
     SUSPICIOUS_KEYWORDS,
     URL_FEATURE_LABELS,
     URL_FEATURE_NAMES,
+    _is_ip_hostname,
     extract_url_features_with_context,
+)
+
+logger = logging.getLogger(__name__)
+
+# Shared daemon thread pool so request paths NEVER block past the 2-second overall budget.
+_EXTERNAL_POOL = concurrent.futures.ThreadPoolExecutor(
+    max_workers=8,
+    thread_name_prefix="intel-lookup",
 )
 
 
@@ -82,11 +95,12 @@ def apply_hybrid_url_rules(
     matched_brand = context.get("matched_brand")
     trust_source = context.get("trust_source")
 
+    # Typosquatting requires registered-domain label length >= 5 and edit distance <= 1 (after leet normalization)
     is_typosquat = (
-        1.0 <= features["min_edit_distance_top_domain"] <= 2.0
+        features["min_edit_distance_top_domain"] == 1.0
         and features["is_trusted_domain"] == 0.0
         and nearest_top is not None
-        and (features["min_edit_distance_top_domain"] == 1.0 or len(reg_sld) >= 8)
+        and len(reg_sld) >= 5
     )
     has_brand_abuse = features["brand_in_subdomain_or_path"] == 1.0
     has_ip = features["has_ip_address"] == 1.0
@@ -107,32 +121,37 @@ def apply_hybrid_url_rules(
 
     # (b) Strong increases for typosquatting, brand abuse, evasion, and multi-hyphenated domains
     corroborating_rule_fired = False
+    hard_deception_rule_fired = False
 
     if is_typosquat:
-        dist = int(features["min_edit_distance_top_domain"])
         risk = max(risk + 44.0, 78.0)
-        signals.append(f"Domain closely resembles {nearest_top} (edit distance {dist})")
+        signals.append(f"Domain closely resembles {nearest_top} (edit distance 1)")
         corroborating_rule_fired = True
+        hard_deception_rule_fired = True
 
     if has_brand_abuse:
         risk = max(risk + 40.0, 76.0)
         signals.append(f"Brand keyword '{matched_brand}' in subdomain/path of unrelated domain")
         corroborating_rule_fired = True
+        hard_deception_rule_fired = True
 
     if has_ip:
         risk = max(risk + 35.0, 75.0)
         signals.append("Uses raw IP address instead of domain name")
         corroborating_rule_fired = True
+        hard_deception_rule_fired = True
 
     if has_at:
         risk = max(risk + 35.0, 74.0)
         signals.append("Contains '@' userinfo obfuscation symbol")
         corroborating_rule_fired = True
+        hard_deception_rule_fired = True
 
     if is_punycode:
         risk = max(risk + 32.0, 72.0)
         signals.append("Punycode (xn--) internationalized domain detected")
         corroborating_rule_fired = True
+        hard_deception_rule_fired = True
 
     if is_shortener:
         if features["path_length"] > 8 or features["digit_count"] >= 3 or features["suspicious_keyword_count"] >= 1:
@@ -174,13 +193,19 @@ def apply_hybrid_url_rules(
             signals.append(f"TLS certificate first issued less than 30 days ago ({earliest_cert_days}d)")
             corroborating_rule_fired = True
 
-    # (d) Corroboration Rule: ML-only high score on unknown domain caps at 69% (Suspicious)
-    if risk > 70.0 and (not corroborating_rule_fired or ml_probability_pct < 50.0) and features["is_trusted_domain"] == 0.0:
+    # (d) Corroboration Rule: ML-only or weak-signal hits on unknown domains cap at 69% (Suspicious),
+    #     while hard deception rules (typosquat, brand abuse, raw IP, '@', punycode) remain Phishing.
+    if (
+        risk > 70.0
+        and not hard_deception_rule_fired
+        and (not corroborating_rule_fired or ml_probability_pct < 50.0)
+        and features["is_trusted_domain"] == 0.0
+    ):
         risk = 69.0
         if not corroborating_rule_fired:
             signals.append("Unknown domain, ML-only assessment")
 
-    # (e) Threat Intelligence feed overrides (local OpenPhish feed / Google Safe Browsing)
+    # (e) Threat Intelligence feed overrides (local OpenPhish/PhishTank feed / Google Safe Browsing)
     if threat_intel_hits and threat_intel_hits.get("is_listed"):
         risk = max(risk, 96.0)
         for sig in threat_intel_hits.get("signals", []):
@@ -223,13 +248,116 @@ def _compute_rf_contributions(clf, feature_row: np.ndarray, feature_names: List[
     return {name: float(contributions[idx]) for idx, name in enumerate(feature_names)}
 
 
+def _persist_late_cache(kind: str, reg_domain: str, fut: concurrent.futures.Future) -> None:
+    """Background callback to cache slow RDAP / crt.sh responses once they finish."""
+    if fut.cancelled():
+        return
+    try:
+        result = fut.result()
+    except Exception:
+        return
+
+    db = SessionLocal()
+    try:
+        if kind == "rdap":
+            age_days, reg_dt, succeeded = result
+            if succeeded:
+                save_rdap_cache(reg_domain, age_days, reg_dt, db)
+        elif kind == "crt":
+            earliest_days, succeeded = result
+            if succeeded:
+                save_crt_cache(reg_domain, earliest_days, db)
+    except Exception as exc:
+        logger.debug("Async %s cache persist skipped for %s: %s", kind, reg_domain, exc)
+    finally:
+        db.close()
+
+
+def _run_parallel_external_lookups(
+    reg_domain: str,
+    db: Optional[Session],
+) -> Tuple[Optional[int], Optional[int], bool, Optional[str], List[str]]:
+    """Run uncached RDAP, crt.sh, and Safe Browsing in parallel with a 2-second overall budget."""
+    settings = get_settings()
+    if not reg_domain or _is_ip_hostname(reg_domain) or "." not in reg_domain:
+        return None, None, False, None, []
+
+    data_sources: List[str] = []
+    domain_age_days: Optional[int] = None
+    earliest_cert_days: Optional[int] = None
+    gsb_hit = False
+    gsb_signal: Optional[str] = None
+
+    rdap_hit, cached_age = get_cached_rdap(reg_domain, db)
+    if rdap_hit:
+        domain_age_days = cached_age
+        data_sources.append("RDAP")
+
+    crt_hit, cached_cert = get_cached_crt(reg_domain, db)
+    if crt_hit:
+        earliest_cert_days = cached_cert
+        data_sources.append("crt.sh")
+
+    budget = min(2.0, float(settings.external_lookup_timeout_seconds or 2.0))
+    futures: Dict[concurrent.futures.Future, str] = {}
+
+    if not rdap_hit:
+        futures[_EXTERNAL_POOL.submit(fetch_rdap_http, reg_domain, budget)] = "rdap"
+    if not crt_hit:
+        futures[_EXTERNAL_POOL.submit(fetch_crt_http, reg_domain, budget)] = "crt"
+    if (settings.google_safe_browsing_api_key or "").strip():
+        futures[_EXTERNAL_POOL.submit(check_google_safe_browsing, reg_domain, budget)] = "gsb"
+
+    if not futures:
+        return domain_age_days, earliest_cert_days, gsb_hit, gsb_signal, data_sources
+
+    done, not_done = concurrent.futures.wait(futures.keys(), timeout=budget)
+
+    for fut in done:
+        kind = futures[fut]
+        try:
+            res = fut.result()
+        except Exception:
+            continue
+
+        if kind == "rdap":
+            age_days, reg_dt, succeeded = res
+            if succeeded:
+                domain_age_days = age_days
+                data_sources.append("RDAP")
+                save_rdap_cache(reg_domain, age_days, reg_dt, db)
+        elif kind == "crt":
+            cert_days, succeeded = res
+            if succeeded:
+                earliest_cert_days = cert_days
+                data_sources.append("crt.sh")
+                save_crt_cache(reg_domain, cert_days, db)
+        elif kind == "gsb":
+            hit, sig, ran = res
+            if ran:
+                data_sources.append("Safe Browsing")
+                if hit and sig:
+                    gsb_hit = True
+                    gsb_signal = sig
+
+    # Any lookup still running after the 2s budget is skipped for this response;
+    # RDAP/crt.sh persist asynchronously to DomainIntelCache when they complete.
+    for fut in not_done:
+        kind = futures[fut]
+        if kind in ("rdap", "crt"):
+            fut.add_done_callback(lambda f, k=kind, d=reg_domain: _persist_late_cache(k, d, f))
+
+    return domain_age_days, earliest_cert_days, gsb_hit, gsb_signal, data_sources
+
+
 def predict_url_with_bundle(
     url: str,
     bundle: dict,
     db: Optional[Session] = None,
     allow_external: bool = False,
+    allow_local_feed: bool = True,
 ) -> dict:
-    """Static prediction + Threat Intel + RDAP + crt.sh + hybrid rules + Saabas contributions."""
+    """Static prediction + local feed + optional bounded-parallel external intel + Saabas contributions."""
     clf = bundle["model"]
     explainer_rf = bundle.get("explainer_model", clf)
     feature_names: List[str] = bundle.get("feature_names", URL_FEATURE_NAMES)
@@ -243,22 +371,34 @@ def predict_url_with_bundle(
     reg_domain = str(context.get("registered_domain") or "")
     data_sources: List[str] = ["ML", "rules"]
 
-    # Local phishing feed + optional Google Safe Browsing (registered domain only)
-    intel_res = check_threat_intelligence(url, reg_domain, allow_external=allow_external)
+    # Local phishing feed only (fast in-memory check); Safe Browsing runs in parallel below if enabled
+    intel_res = check_threat_intelligence(
+        url,
+        reg_domain,
+        allow_external=False,
+        allow_local_feed=allow_local_feed,
+    )
     for ds in intel_res.get("data_sources", []):
         if ds not in data_sources:
             data_sources.append(ds)
 
     domain_age_days: Optional[int] = None
     earliest_cert_days: Optional[int] = None
-    if db is not None:
-        domain_age_days, rdap_ran = get_domain_age_days(reg_domain, db, allow_external=allow_external)
-        if rdap_ran:
-            data_sources.append("RDAP")
-
-        earliest_cert_days, crt_ran = get_earliest_cert_days(reg_domain, db, allow_external=allow_external)
-        if crt_ran:
-            data_sources.append("crt.sh")
+    settings = get_settings()
+    if allow_external and settings.external_lookups_enabled:
+        (
+            domain_age_days,
+            earliest_cert_days,
+            gsb_hit,
+            gsb_sig,
+            ext_sources,
+        ) = _run_parallel_external_lookups(reg_domain, db)
+        for ds in ext_sources:
+            if ds not in data_sources:
+                data_sources.append(ds)
+        if gsb_hit and gsb_sig:
+            intel_res["is_listed"] = True
+            intel_res["signals"].append(gsb_sig)
 
     risk_percentage, rule_signals = apply_hybrid_url_rules(
         ml_probability,
@@ -311,7 +451,7 @@ def scan_url(
     created_at: Optional[datetime] = None,
     allow_external: bool = True,
 ) -> UrlScanResponse:
-    """Analyze a URL string statically without visiting it (external intel uses registered domain only)."""
+    """Analyze a URL string statically without visiting it (external intel respects EXTERNAL_LOOKUPS & 2s budget)."""
     if registry.phishing_bundle is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

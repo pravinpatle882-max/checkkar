@@ -31,10 +31,11 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.0-flash"
     gemini_timeout_seconds: float = 8.0
 
-    # Phase 1 Threat Intel & Domain Age external lookups
+    # Phase 1 Threat Intel & Domain Age external lookups (default off in development)
+    external_lookups: str = "off"
     google_safe_browsing_api_key: str = ""
     enable_external_intel: bool = True
-    external_lookup_timeout_seconds: float = 3.0
+    external_lookup_timeout_seconds: float = 2.0
     domain_cache_ttl_hours: int = 24
 
     # Multi-layer correlation engine weights & time window
@@ -58,6 +59,11 @@ class Settings(BaseSettings):
         if not secret:
             raise RuntimeError("JWT_SECRET_KEY or APP_SECRET_KEY must be configured in .env")
         return secret
+
+    @property
+    def external_lookups_enabled(self) -> bool:
+        """Return True only when EXTERNAL_LOOKUPS=on (or true/1) and intel is enabled."""
+        return self.enable_external_intel and self.external_lookups.strip().lower() in ("on", "true", "1", "yes")
 
     @property
     def cors_origins(self) -> List[str]:

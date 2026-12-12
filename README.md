@@ -97,29 +97,45 @@ See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md) for the full 5-minute spoken walkthrough 
   - `phishing_site_urls.csv` (`549,346` raw rows: `392,924` `good` / `156,422` `bad`)
   - `top-1m.csv` (Tranco top-1M domains; top `100,000` saved offline to `backend/ml/data/trusted_domains.txt`)
   - [prepare_real_dataset.py](backend/ml/prepare_real_dataset.py) builds a clean, deduplicated, length-matched **150,000-row** CSV (`75,000` `phishing` + `75,000` `legitimate`), normalizing **both** classes identically to `https://` and applying length-bucket stratified resampling so URL length cannot act as a shortcut (mean length `61.1` vs `60.6`, median `50.0` vs `50.0`).
-- **24 Static Features + Curated Hybrid Rules:** 17 original lexical/entropy features plus `is_punycode`, `digit_to_letter_ratio`, `longest_token_length`, `path_segment_count`, `brand_in_subdomain_or_path`, `min_edit_distance_top_domain` (with leet normalization `0->o`, `1->l/i`, `3->e`, `5->s`, `4->a`, `vv->w`, `rn->m` against a curated ~300-brand list; edit distance 2 allowed only for `>=8` char labels, ignoring common-word additions), and `is_trusted_domain` (Tranco 100k + Indian bank/gov allowlist + `.gov.in`/`.ac.in`/`.edu`). Also flags 3+ hyphen domains containing a brand or phishing keyword.
-- **Corroboration Rule & 3-Tier Verdict:** Keeps `label` (`phishing`/`legitimate`) and adds `verdict` (`Safe` `<30%`, `Suspicious` `30–70%`, `Phishing` `>70%`). A URL receives `Phishing` (`>70%`) only if the ML score is high AND at least one rule signal fires; if ML is high on an unknown domain with no rule corroboration, risk is capped at `69%` (`Suspicious`, signal `"Unknown domain, ML-only assessment"`). *Trade-off:* ML-only detections on unknown sites become `Suspicious` rather than `Phishing` to avoid falsely accusing unknown legitimate domains.
+- **24 Static Features + Curated Hybrid Rules:** 17 original lexical/entropy features plus `is_punycode`, `digit_to_letter_ratio`, `longest_token_length`, `path_segment_count`, `brand_in_subdomain_or_path`, `min_edit_distance_top_domain` (strictly comparing the **full registered-domain label** with `len >= 5` and edit distance `<= 1` after leet normalization `0->o`, `1->l/i`, `3->e`, `5->s`, `4->a`, `vv->w`, `rn->m` against a dedicated list of real impersonated brands—no Tranco CDN/misc domains), and `is_trusted_domain` (Tranco 100k + Indian bank/gov allowlist + `.gov.in`/`.ac.in`/`.edu`). Also flags 3+ hyphen domains containing a brand or phishing keyword.
+- **Corroboration Rule & 3-Tier Verdict:** Keeps `label` (`phishing`/`legitimate`) and adds `verdict` (`Safe` `<30%`, `Suspicious` `30–70%`, `Phishing` `>70%`). High-confidence hard deception rules (typosquatting, brand abuse in subdomain/path, raw IP, `@`, punycode) remain `Phishing`, while ML-only or weak-TLD detections on unknown domains cap at `69%` (`Suspicious`, `"Unknown domain, ML-only assessment"`).
 - **Model Comparison (Identical 80/20 Split, `30,000` test samples):**
-  - Calibrated Random Forest: `91.92%` accuracy, `0.9238` precision, `0.9137` recall, `0.9187` F1.
-  - **Calibrated HistGradientBoosting (Winner):** **`92.23%`** accuracy, `0.9264` precision, `0.9175` recall, **`0.9219`** F1.
-- **Two Separate Tuning/Holdout Sets + One Frozen Final Set:**
-  - `manual_test_urls.csv` (`40` URLs — **used during rule tuning**): **40/40** correct (`0` wrong).
-  - `holdout_urls.csv` (`40` URLs — **untouched holdout, never tuned against**): **39/40** label match (`recharts.org` downgraded to `Suspicious` at `69.0%`).
-  - `final_test_urls.csv` (`100` URLs — **frozen Phase 1 evaluation, never tuned against**, `50` legitimate including unknown small sites + `50` recent phishing not in `known_phishing_urls.txt`): **97/100** correct (`50/50` phishing caught; `0/50` legitimate falsely marked `Phishing`; `3` unknown legitimate URLs landed in `Suspicious` `52–69%`).
+  - Calibrated Random Forest: `93.13%` accuracy, `0.9310` precision, `0.9315` recall, `0.9313` F1.
+  - **Calibrated HistGradientBoosting (Winner):** **`93.67%`** accuracy, `0.9391` precision, `0.9339` recall, **`0.9365`** F1.
+- **Honest Out-of-Distribution Evaluation (Phase 1b, Never Tuned Against):**
+  - **Unknown-Legitimate (`300` URLs from Tranco ranks `100,001–1,000,000`, excluded from training, feed/external disabled):**
+    - *Before unknown-domain retraining:* `243/300` Safe (`81.00%`), `57/300` Suspicious (**`19.00%`** false-warning rate), `0/300` Phishing (`0.00%` false-phishing rate).
+    - *After retraining with additional Tranco 100k–1M unknown domains in the legitimate class (evaluation domains excluded):* `270/300` Safe (`90.00%`), `30/300` Suspicious (**`10.00%`** false-warning rate), `0/300` Phishing (**`0.00%`** false-phishing rate).
+  - **Real-Phishing (`200` live OpenPhish URLs not in local feed or training data, evaluated with local feed & external lookups DISABLED):**
+    - `34/200` Phishing (`17.00%`), `34/200` Suspicious (`17.00%`), `132/200` Safe (`66.00%` missed / false-negative rate), **Total Flagged Rate (`Phishing + Suspicious`): `68/200 = 34.00%`**.
+    - *Why static ML misses many live OpenPhish URLs:* Modern phishing campaigns frequently host lures on legitimate shared/cloud platforms (`pages.dev`, `vercel.app`, `github.io`, `trycloudflare.com`) whose root domains sit in Tranco top 100k—demonstrating honestly why real-time phishing feeds (OpenPhish / PhishTank / Safe Browsing) and RDAP age are essential alongside lexical ML.
 
-## 6. Phase 1 Public-Beta Upgrade (`public-beta` Branch)
+## 6. Phase 1 / 1b Public-Beta Upgrade (`public-beta` Branch)
 
 - **Threat Intelligence Layer (`backend/app/services/threat_intel.py`):**
-  - Loads `backend/ml/data/known_phishing_urls.txt` into memory at startup (matched by exact URL and registered domain).
-  - Optional Google Safe Browsing Lookup v4 (`GOOGLE_SAFE_BROWSING_API_KEY` in `.env`, `3s` timeout, skips silently if key is missing or call fails).
-- **RDAP Domain Age & Optional Certificate Transparency (`domain_age.py`, `cert_transparency.py`):**
-  - Queries public RDAP (`https://rdap.org/domain/<registered_domain>`, `3s` timeout) and optionally `crt.sh` (`2s` timeout), cached for **24 hours** in SQLite (`domain_intel_cache`).
-  - Emits `"Domain registered less than 30 days ago"` (strong) or `"less than 180 days"` (mild) and returns `domain_age_days` (`null` if unknown).
+  - Loads a real phishing feed placed at `backend/ml/data/known_phishing_urls.txt` into memory at startup (matched by exact URL and dedicated phishing domain—shared hosting domains like `github.io`, `pages.dev`, `vercel.app`, `workers.dev`, and URL shorteners only match by exact URL so legitimate tenants are never blocked). **Never requests any URL in the feed.**
+  - Optional Google Safe Browsing Lookup v4 (`GOOGLE_SAFE_BROWSING_API_KEY` in `.env`, query registered domain only).
+- **Downloading Real Feeds (`backend/ml/data/known_phishing_urls.txt`) & Usage Terms:**
+  - **OpenPhish Community Feed** *(free for non-commercial / academic research; do not redistribute raw feeds commercially — see https://openphish.com/terms.html)*:
+    ```powershell
+    Invoke-WebRequest -Uri "https://openphish.com/feed.txt" -OutFile "cybershield-ai\backend\ml\data\known_phishing_urls.txt"
+    ```
+  - **PhishTank Verified Online Feed** *(free community-verified feed; register for an app key and follow PhishTank API/usage terms at https://phishtank.org/api_info.php; extract the `url` column one URL per line)*:
+    ```powershell
+    # After downloading online-valid.csv from PhishTank:
+    python -c "import pandas as pd; df=pd.read_csv('online-valid.csv'); open(r'cybershield-ai\backend\ml\data\known_phishing_urls.txt','w',encoding='utf-8').write('\n'.join(df['url'].dropna().astype(str))+'\n')"
+    ```
+- **Latency & Bounded Parallel External Lookups (`EXTERNAL_LOOKUPS=on|off`):**
+  - Controlled via `EXTERNAL_LOOKUPS` in `backend/.env` (**defaults to `off` in development**).
+  - When `on`, RDAP, `crt.sh`, and Safe Browsing run in **parallel** in a background thread pool with a **2.0-second overall budget** (`concurrent.futures.wait(..., timeout=2.0)`). Any lookup still pending at 2s is skipped from the immediate response and cached asynchronously into SQLite (`domain_intel_cache`, 24h TTL) if it finishes later.
+  - **Measured Latency Benchmark (`n = 20` URLs):**
+    - `EXTERNAL_LOOKUPS=off`: **p50 = `62.55 ms`**, **p95 = `72.25 ms`** (max `73.08 ms`).
+    - `EXTERNAL_LOOKUPS=on` (cold cache): **p50 = `2052.92 ms`**, **p95 = `2065.09 ms`** (bounded cleanly near 2.0s instead of 6–8s serial waits).
 - **Scanner Privacy & Safety:** Never visits or connects to the scanned URL itself; external lookups send **only the extracted registered domain** (never paths or query strings). Everything works offline when keys/network are unavailable.
-- **`data_sources` & User Feedback (`POST /api/feedback`):**
-  - URL scan responses include `data_sources` (checks that actually ran: `ML`, `rules`, `local feed`, `Safe Browsing`, `RDAP`, `crt.sh`) displayed as chips in the UI, plus a **Report wrong result** button saving corrections to `scan_feedback`.
-- **Scheduled Retraining (`backend/ml/retrain.py`):**
-  - Run `python -m ml.retrain` (or `python ml/retrain.py --feed-url <url>`) to merge fresh feeds + analyst feedback, rebuild the dataset, and retrain the winning model.
+- **Feedback Safety & Admin Review (`POST /api/feedback`, `GET /api/admin/feedback`, `PATCH /api/admin/feedback/{id}/review`):**
+  - User feedback submitted via **Report wrong result** (`POST /api/feedback`) is stored with `reviewed = false` and is **never automatically used for training**.
+  - Admin users review submissions via `GET /api/admin/feedback` and approve/reject via `PATCH /api/admin/feedback/{id}/review` (`403 Forbidden` for non-admin analysts).
+  - `python -m ml.retrain` queries **only** `WHERE f.reviewed = 1` when building retraining datasets.
 
 ---
 

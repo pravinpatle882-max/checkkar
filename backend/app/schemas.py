@@ -193,7 +193,34 @@ class FeedbackResponse(BaseModel):
     user_says: Literal["safe", "phishing"]
     comment: Optional[str] = None
     submitted_by: Optional[str] = None
+    reviewed: bool = False
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
     created_at: datetime
+
+
+class AdminFeedbackItem(BaseModel):
+    """Admin review view of URL scan feedback paired with original scan verdict."""
+
+    id: int
+    scan_id: int
+    url: str
+    predicted_label: str
+    predicted_risk: float
+    user_says: Literal["safe", "phishing"]
+    comment: Optional[str] = None
+    submitted_by: Optional[str] = None
+    reviewed: bool
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class FeedbackReviewRequest(BaseModel):
+    """Admin approval/rejection payload for user scan feedback."""
+
+    reviewed: bool = True
+    user_says: Optional[Literal["safe", "phishing"]] = None
 
 
 class LoginAnalyzeRequest(BaseModel):

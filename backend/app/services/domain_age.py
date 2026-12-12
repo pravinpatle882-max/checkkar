@@ -59,13 +59,14 @@ def get_cached_rdap(reg_domain: str, db: Optional[Session]) -> Tuple[bool, Optio
     return False, None
 
 
-def fetch_rdap_http(reg_domain: str) -> Tuple[Optional[int], Optional[datetime], bool]:
+def fetch_rdap_http(reg_domain: str, timeout_seconds: Optional[float] = None) -> Tuple[Optional[int], Optional[datetime], bool]:
     """Pure HTTP RDAP lookup (thread-safe, no DB access). Returns (age_days, reg_dt, succeeded)."""
     settings = get_settings()
-    if not reg_domain or "." not in reg_domain or not settings.enable_external_intel:
+    if not reg_domain or "." not in reg_domain or not settings.external_lookups_enabled:
         return None, None, False
+    timeout = float(timeout_seconds or settings.external_lookup_timeout_seconds)
     try:
-        with httpx.Client(timeout=settings.external_lookup_timeout_seconds, follow_redirects=True) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
             resp = client.get(
                 f"https://rdap.org/domain/{reg_domain}",
                 headers={"Accept": "application/rdap+json, application/json"},
@@ -112,26 +113,6 @@ def get_domain_age_days(
     db: Optional[Session],
     allow_external: bool = True,
 ) -> Tuple[Optional[int], bool]:
-    """Return `(domain_age_days, rdap_ran)` using 24h SQLite cache or live RDAP."""
-    if not reg_domain or "." not in reg_domain:
-        return None, False
-    hit, cached_age = get_cached_rdap(reg_domain, db)
-    if hit:
-        return cached_age, True
-    if not allow_external:
-        return None, False
-    age_days, reg_dt, succeeded = fetch_rdap_http(reg_domain)
-    if succeeded:
-        save_rdap_cache(reg_domain, age_days, reg_dt, db)
-        return age_days, True
-    return None, False
-
-
-def get_domain_age_days(
-    reg_domain: str,
-    db: Optional[Session],
-    allow_external: bool = True,
-) -> Tuple[Optional[int], bool]:
     """Return `(domain_age_days, rdap_ran)` using 24h SQLite cache or RDAP lookup."""
     from ml.feature_extractors import _is_ip_hostname
 
@@ -142,7 +123,7 @@ def get_domain_age_days(
     if hit:
         return cached_age, True
 
-    if not allow_external:
+    if not allow_external or not get_settings().external_lookups_enabled:
         return None, False
 
     age_days, reg_dt, succeeded = fetch_rdap_http(reg_domain)

@@ -3,7 +3,7 @@
 Explainable Multi-Layer AI-Powered Cyber Threat Detection and Intelligence Platform.
 
 ## Features
-- **Layer 1 — Phishing URL Detection (Calibrated Random Forest + Hybrid Rules):** Extracts 24 static lexical/entropy/Tranco features (never fetches/visits URLs), adjusts ML probability with transparent typosquatting/brand/trusted-domain rules, and explains every scan via local top-5 feature contributions.
+- **Layer 1 — Phishing URL Detection (Calibrated HistGradientBoosting + Hybrid Rules):** Extracts 24 static lexical/entropy/Tranco features (never fetches/visits URLs), applies strict registered-domain typosquatting & brand-abuse rules, optionally enriches via local OpenPhish/PhishTank feed + bounded 2s parallel RDAP/`crt.sh`/Safe Browsing (`EXTERNAL_LOOKUPS=on|off`, default `off`), and explains every scan via local top-5 feature contributions.
 - **Layer 2 — Suspicious Login Detection (Isolation Forest + Rules):** Evaluates time, failed bursts, new device/country, travel distance, and frequency into a 0–100 risk score with human-readable reasons.
 - **Layer 3 — Network Log Threat Analyzer (Random Forest + Behavioral Aggregation):** Parses uploaded CSV logs (`timestamp, src_ip, dst_ip, dst_port, protocol, bytes, duration, flags`) and detects port scans, traffic spikes, repeated attempts, and unusual ports.
 - **Stage 2 Intelligence & SOC Platform:**
@@ -27,12 +27,12 @@ copy .env.example .env
 # 2. Install dependencies
 python -m pip install -r requirements.txt
 
-# 3a. Prepare real balanced Phishing URL dataset (50,000 rows from phishing_site_urls.csv + top-1m.csv)
+# 3a. Prepare real balanced Phishing URL dataset (150,000 length-matched rows from phishing_site_urls.csv + top-1m.csv)
 python -m ml.prepare_real_dataset
 
-# 3b. Train Phishing URL Calibrated Random Forest & evaluate on 40 manual test URLs
+# 3b. Train Phishing URL classifier & evaluate honestly (300 unknown-legit + 200 OpenPhish URLs)
 python -m ml.train_phishing_model
-python -m ml.evaluate_manual_urls
+python -m ml.evaluate_honest
 
 # Or run the scheduled full feed + feedback retrain pipeline
 python -m ml.retrain

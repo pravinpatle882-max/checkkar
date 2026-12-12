@@ -83,11 +83,12 @@ HANDWRITTEN_TRUSTED_DOMAINS = {
 
 TRUSTED_SUFFIXES = (".gov.in", ".ac.in", ".edu")
 
-CURATED_EXTRA_BRAND_DOMAINS = (
+CURATED_IMPERSONATED_BRAND_DOMAINS = (
     "paypal.com",
     "google.com",
     "microsoft.com",
     "apple.com",
+    "icloud.com",
     "amazon.com",
     "facebook.com",
     "instagram.com",
@@ -96,6 +97,9 @@ CURATED_EXTRA_BRAND_DOMAINS = (
     "bankofamerica.com",
     "wellsfargo.com",
     "citibank.com",
+    "americanexpress.com",
+    "capitalone.com",
+    "barclays.co.uk",
     "linkedin.com",
     "github.com",
     "dropbox.com",
@@ -103,13 +107,34 @@ CURATED_EXTRA_BRAND_DOMAINS = (
     "yahoo.com",
     "outlook.com",
     "whatsapp.com",
+    "discord.com",
+    "spotify.com",
+    "steampowered.com",
+    "tiktok.com",
+    "telegram.org",
+    "docusign.com",
+    "salesforce.com",
+    "cloudflare.com",
     "binance.com",
     "coinbase.com",
-    "sbi.co.in",
+    "metamask.io",
+    "kraken.com",
+    "stripe.com",
+    "shopify.com",
+    "venmo.com",
     "hdfcbank.com",
     "icicibank.com",
     "onlinesbi.sbi",
+    "axisbank.com",
+    "kotak.com",
     "irctc.co.in",
+    "paytm.com",
+    "phonepe.com",
+    "flipkart.com",
+    "fedex.com",
+    "airbnb.com",
+    "walmart.com",
+    "roblox.com",
 )
 
 COMMON_ADDON_WORDS = {
@@ -299,7 +324,7 @@ def _split_domain_sld(reg_domain: str) -> str:
 
 @lru_cache(maxsize=1)
 def load_trusted_domains() -> Tuple[set[str], Dict[int, List[Tuple[str, str]]]]:
-    """Load Tranco top-100k + allowlist and index curated top-300 brand SLDs by length."""
+    """Load Tranco top-100k + allowlist and index curated impersonated brand SLDs (len >= 5) by length."""
     tranco_list: List[str] = []
     if TRUSTED_DOMAINS_PATH.exists():
         tranco_list = [
@@ -310,18 +335,13 @@ def load_trusted_domains() -> Tuple[set[str], Dict[int, List[Tuple[str, str]]]]:
 
     trusted_set = set(tranco_list) | HANDWRITTEN_TRUSTED_DOMAINS
 
-    # Curated brand comparison set: top 300 Tranco domains + explicit impersonated brands/banks
-    curated_domains: List[str] = []
-    for dom in list(CURATED_EXTRA_BRAND_DOMAINS) + tranco_list[:300]:
-        reg = get_registered_domain(dom)
-        if reg not in curated_domains:
-            curated_domains.append(reg)
-
+    # Curated brand comparison set: strictly real impersonated brands (no Tranco CDN/misc domains)
     by_len: Dict[int, List[Tuple[str, str]]] = {}
     seen_sld = set()
-    for reg in curated_domains:
+    for dom in CURATED_IMPERSONATED_BRAND_DOMAINS:
+        reg = get_registered_domain(dom)
         sld = _split_domain_sld(reg)
-        if len(sld) < 4 or sld in seen_sld:
+        if len(sld) < 5 or sld in seen_sld:
             continue
         seen_sld.add(sld)
         by_len.setdefault(len(sld), []).append((reg, sld))
@@ -390,14 +410,12 @@ def _leet_normalize_variants(token: str) -> List[str]:
 
 @lru_cache(maxsize=65536)
 def find_nearest_curated_brand(reg_domain: str, is_ip: bool) -> Tuple[int, Optional[str]]:
-    """Find minimum edit distance (<= 5) against the curated ~300-brand list with strict guards.
+    """Check if the registered-domain label closely typosquats a curated impersonated brand.
 
     Guards:
-        - Applies leet/homoglyph normalization before comparison so short look-alikes
-          like g00gle.com are caught without lowering edit-distance limits.
-        - Distance 2 allowed ONLY when both candidate and brand SLD are >= 8 chars;
-          shorter labels (< 8 chars) allow distance 1 only for typosquat matching.
-        - Ignores common addon words and cases differing only by a common word.
+        - Compares ONLY the registered-domain label (`sld`), never subdomains or hyphen-split sub-tokens.
+        - Requires label length >= 5 (both raw and leet-normalized) to prevent short-word collisions.
+        - Allows edit distance <= 1 ONLY after leet/homoglyph normalization (`0->o`, `1->l/i`, etc.).
     """
     if is_ip or not reg_domain:
         return 5, None
@@ -409,41 +427,28 @@ def find_nearest_curated_brand(reg_domain: str, is_ip: bool) -> Tuple[int, Optio
         return 5, None
 
     sld = _split_domain_sld(reg_domain)
-    candidates = [sld]
-    for tok in sld.split("-"):
-        if len(tok) >= 4 and tok != sld and tok not in COMMON_ADDON_WORDS:
-            candidates.append(tok)
+    if len(sld) < 5 or sld in COMMON_ADDON_WORDS:
+        return 5, None
 
-    best_dist = 5
-    best_domain: Optional[str] = None
-
-    for raw_cand in candidates:
-        if len(raw_cand) < 4 or raw_cand in COMMON_ADDON_WORDS:
+    for cand in _leet_normalize_variants(sld):
+        if len(cand) < 5 or cand in COMMON_ADDON_WORDS:
             continue
-        for cand in _leet_normalize_variants(raw_cand):
-            if len(cand) < 4 or cand in COMMON_ADDON_WORDS:
-                continue
-            allowed_for_cand = 2 if len(cand) >= 8 else 1
-            cand_len = len(cand)
+        cand_len = len(cand)
 
-            for target_len in range(max(4, cand_len - allowed_for_cand), cand_len + allowed_for_cand + 1):
-                for top_reg, top_sld in by_len.get(target_len, ()):
-                    if cand == top_sld:
-                        # Exact match ONLY after leet normalization -> treat as typosquat distance 1
-                        if raw_cand != cand:
-                            return 1, top_reg
-                        continue
-                    if _differs_only_by_common_word(cand, top_sld):
-                        continue
-                    effective_max = 2 if (len(cand) >= 8 and len(top_sld) >= 8) else 1
-                    dist = _bounded_levenshtein(cand, top_sld, max_dist=min(effective_max, best_dist - 1))
-                    if dist <= effective_max and dist < best_dist:
-                        best_dist = dist
-                        best_domain = top_reg
-                        if best_dist == 1:
-                            return 1, best_domain
+        for target_len in range(max(5, cand_len - 1), cand_len + 2):
+            for top_reg, top_sld in by_len.get(target_len, ()):
+                if cand == top_sld:
+                    # Exact match ONLY after leet normalization -> typosquat (edit distance 1)
+                    if sld != cand:
+                        return 1, top_reg
+                    continue
+                if _differs_only_by_common_word(cand, top_sld):
+                    continue
+                dist = _bounded_levenshtein(cand, top_sld, max_dist=1)
+                if dist <= 1:
+                    return 1, top_reg
 
-    return best_dist, best_domain
+    return 5, None
 
 
 def shannon_entropy(text: str) -> float:

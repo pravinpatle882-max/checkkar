@@ -47,6 +47,11 @@ def _ensure_stage2_columns() -> None:
             ("severity", "VARCHAR(16) NOT NULL DEFAULT 'low'"),
             ("flagged_source_ips_json", "TEXT NOT NULL DEFAULT '[]'"),
         ],
+        "scan_feedback": [
+            ("reviewed", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("reviewed_by", "VARCHAR(64)"),
+            ("reviewed_at", "DATETIME"),
+        ],
     }
 
     inspector = inspect(engine)

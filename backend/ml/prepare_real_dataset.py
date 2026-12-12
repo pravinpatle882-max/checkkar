@@ -25,11 +25,25 @@ from urllib.parse import urlparse
 import numpy as np
 import pandas as pd
 
+from ml.feature_extractors import (
+    HANDWRITTEN_TRUSTED_DOMAINS,
+    TRUSTED_SUFFIXES,
+    get_registered_domain,
+)
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
 PHISHING_RAW_PATH = DATA_DIR / "phishing_site_urls.csv"
 TRANCO_RAW_PATH = DATA_DIR / "top-1m.csv"
 OUTPUT_CSV_PATH = DATA_DIR / "phishing_urls.csv"
 TRUSTED_DOMAINS_PATH = DATA_DIR / "trusted_domains.txt"
+
+EVAL_EXCLUSION_FILES = (
+    "eval_unknown_legit_300.csv",
+    "eval_real_phishing_200.csv",
+    "manual_test_urls.csv",
+    "holdout_urls.csv",
+    "final_test_urls.csv",
+)
 
 SCHEME_PREFIX_RE = re.compile(r"^https?://", re.IGNORECASE)
 NORMALIZED_SCHEME = "https://"
@@ -145,11 +159,35 @@ def check_dataset_artifacts(df: pd.DataFrame) -> None:
         print("  [OK] Scheme (100% https://), path presence, and URL length distributions are well aligned.")
 
 
+def _load_eval_exclusions() -> tuple[set[str], set[str]]:
+    """Collect evaluation URLs and registered domains that must never enter training data."""
+    excl_urls: set[str] = set()
+    excl_domains: set[str] = set()
+    for fname in EVAL_EXCLUSION_FILES:
+        p = DATA_DIR / fname
+        if not p.exists():
+            continue
+        edf = pd.read_csv(p)
+        col = "url" if "url" in edf.columns else edf.columns[0]
+        for raw in edf[col].dropna().astype(str):
+            if _is_clean_url(raw):
+                norm = normalize_url(raw)
+                excl_urls.add(norm)
+                try:
+                    host = (urlparse(norm).hostname or "").lower()
+                except ValueError:
+                    host = ""
+                if host:
+                    excl_domains.add(get_registered_domain(host))
+    return excl_urls, excl_domains
+
+
 def main() -> None:
     if not PHISHING_RAW_PATH.exists() or not TRANCO_RAW_PATH.exists():
         raise FileNotFoundError("Ensure phishing_site_urls.csv and top-1m.csv exist in ml/data/.")
 
     rng = random.Random(RNG_SEED)
+    excl_urls, excl_domains = _load_eval_exclusions()
 
     # 1. Save Top 100,000 Tranco domains offline
     tranco_df = pd.read_csv(TRANCO_RAW_PATH, header=None, names=["rank", "domain"])
@@ -157,28 +195,40 @@ def main() -> None:
     tranco_df = tranco_df[tranco_df["domain"].map(lambda d: d.isascii() and "." in d and not any(c.isspace() for c in d))]
 
     top_100k = tranco_df.head(TRUSTED_LIMIT)["domain"].tolist()
+    top_100k_set = set(top_100k) | HANDWRITTEN_TRUSTED_DOMAINS
     TRUSTED_DOMAINS_PATH.write_text("\n".join(top_100k) + "\n", encoding="utf-8")
     print(f"Saved {len(top_100k)} trusted domains -> {TRUSTED_DOMAINS_PATH}")
 
-    # 2. Load & clean phishing_site_urls.csv
+    # 2. Load & clean phishing_site_urls.csv (excluding any frozen eval URLs)
     raw_df = pd.read_csv(PHISHING_RAW_PATH)
     raw_df["URL"] = raw_df["URL"].astype(str).str.strip()
     raw_df["Label"] = raw_df["Label"].astype(str).str.strip().str.lower()
     raw_df = raw_df[raw_df["URL"].map(_is_clean_url)].copy()
     raw_df["url"] = raw_df["URL"].map(normalize_url)
+    raw_df = raw_df[~raw_df["url"].isin(excl_urls)]
     raw_df = raw_df.drop_duplicates(subset=["url"], keep="first")
 
     bad_pool = raw_df[raw_df["Label"] == "bad"]["url"].tolist()
     good_pool = raw_df[raw_df["Label"] == "good"]["url"].tolist()
 
-    # 3. Synthesize Tranco legitimate URLs (mix of standard + long URLs to cover upper length bins)
-    tranco_top = tranco_df.iloc[:100_000]["domain"].tolist()
-    tranco_tail = tranco_df.iloc[100_000:400_000]["domain"].tolist()
+    # 3. Synthesize Tranco legitimate URLs heavily weighted toward unknown (100k-1M) domains
+    #    so the ML classifier learns lexical features instead of using `is_trusted_domain == 0` as a shortcut.
+    tranco_top = [d for d in top_100k if get_registered_domain(d) not in excl_domains]
+    tranco_tail = [
+        d
+        for d in tranco_df.iloc[100_000:1_000_000]["domain"].tolist()
+        if (
+            get_registered_domain(d) not in top_100k_set
+            and not any(get_registered_domain(d).endswith(suf) for suf in TRUSTED_SUFFIXES)
+            and get_registered_domain(d) not in excl_domains
+            and d not in excl_domains
+        )
+    ]
     tranco_urls: List[str] = []
-    seen_all = set(bad_pool) | set(good_pool)
-    target_tranco = 65_000
+    seen_all = set(bad_pool) | set(good_pool) | excl_urls
+    target_tranco = 95_000
     while len(tranco_urls) < target_tranco:
-        dom = rng.choice(tranco_top) if rng.random() < 0.60 else rng.choice(tranco_tail)
+        dom = rng.choice(tranco_top) if rng.random() < 0.15 else rng.choice(tranco_tail)
         force_long = rng.random() < 0.45
         cand = _build_tranco_url(dom, rng, force_long=force_long)
         if cand not in seen_all and _is_clean_url(cand):
@@ -188,7 +238,7 @@ def main() -> None:
     raw_before_df = pd.concat(
         [
             pd.DataFrame({"url": bad_pool, "label": "phishing"}),
-            pd.DataFrame({"url": good_pool[:75_000] + tranco_urls, "label": "legitimate"}),
+            pd.DataFrame({"url": good_pool[:40_000] + tranco_urls, "label": "legitimate"}),
         ],
         ignore_index=True,
     )
