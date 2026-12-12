@@ -28,17 +28,74 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pip-audit
 
-      - name: Prepare minimal artifacts and run pytest security & ML suite
+      - name: Run pytest suite on SQLite
         env:
           APP_SECRET_KEY: ci-test-app-secret-key-at-least-32-bytes
           JWT_SECRET_KEY: ci-test-jwt-secret-key-at-least-32-bytes
+          CSRF_SECRET_KEY: ci-test-csrf-secret-key-at-least-32-bytes
           ENVIRONMENT: development
           EXTERNAL_LOOKUPS: "off"
-        run: |
-          python -m pytest tests/ -v
+        run: python -m pytest tests/ -v
 
       - name: Run pip-audit dependency vulnerability scan
         run: pip-audit -r requirements.txt --desc
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: cybershield
+          POSTGRES_USER: cybershield
+          POSTGRES_PASSWORD: ci_pg_password_2026
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Run Alembic upgrade head on empty PostgreSQL and run pytest suite
+        env:
+          DATABASE_URL: postgresql://cybershield:ci_pg_password_2026@127.0.0.1:5432/cybershield
+          REDIS_URL: redis://127.0.0.1:6379/0
+          APP_SECRET_KEY: ci-pg-app-secret-key-at-least-32-bytes-long
+          JWT_SECRET_KEY: ci-pg-jwt-secret-key-at-least-32-bytes-long
+          CSRF_SECRET_KEY: ci-pg-csrf-secret-key-at-least-32-bytes-long
+          ENVIRONMENT: development
+          EXTERNAL_LOOKUPS: "off"
+        run: |
+          alembic upgrade head
+          python -m pytest tests/ -v
 
   frontend-build-and-audit:
     runs-on: ubuntu-latest
@@ -66,6 +123,102 @@ jobs:
 
       - name: Enforce npm audit (fail on high and critical vulnerabilities)
         run: npm audit --audit-level=high
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build backend Docker image
+        run: docker build -t cybershield-backend:ci ./backend
+
+      - name: Build frontend Docker image
+        run: docker build -t cybershield-frontend:ci ./frontend
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    needs: [docker-build]
+    env:
+      ENVIRONMENT: production
+      COOKIE_SECURE: "false"
+      ADMIN_APPROVAL_MODE: "on"
+      JWT_SECRET_KEY: CiComposeProdJwtSecretKeyAtLeast32Chars2026!
+      CSRF_SECRET_KEY: CiComposeProdCsrfSecretKeyAtLeast32Chars2026!
+      POSTGRES_PASSWORD: CiComposePostgresPassword2026!
+      ALLOWED_ORIGINS: http://127.0.0.1,http://localhost
+      FRONTEND_URL: http://127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start full production stack via Docker Compose
+        run: docker compose up -d --build
+
+      - name: Wait for /health via Nginx
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1/health | tee /tmp/health.json; then
+              grep -q '"status":"healthy"' /tmp/health.json
+              grep -q '"environment":"production"' /tmp/health.json
+              grep -q '"database_connected":true' /tmp/health.json
+              echo "Compose stack is healthy."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for /health"
+          exit 1
+
+      - name: Smoke test register, login, cookie persistence, and /docs 404 through Nginx
+        run: |
+          set -euo pipefail
+          # 1. Confirm /docs is disabled (404) in production through Nginx
+          DOCS_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/docs)
+          echo "/docs status: ${DOCS_CODE}"
+          test "${DOCS_CODE}" = "404"
+
+          # 2. Register a new user via Nginx reverse proxy
+          REG_CODE=$(curl -s -o /tmp/reg.json -w "%{http_code}" \
+            -X POST http://127.0.0.1/api/auth/register \
+            -H "Content-Type: application/json" \
+            -d '{"username":"smoke_user","email":"smoke@example.com","password":"SmokeStr0ngPassword!2026"}')
+          echo "Register status: ${REG_CODE} body=$(cat /tmp/reg.json)"
+          test "${REG_CODE}" = "201"
+
+          # 3. Approve pending beta account in PostgreSQL
+          docker compose exec -T postgres psql -U cybershield -d cybershield \
+            -c "UPDATE users SET is_active = true, email_verified = true WHERE username = 'smoke_user';"
+
+          # 4. Log in via Nginx and capture httpOnly/CSRF cookies
+          LOGIN_CODE=$(curl -s -o /tmp/login.json -w "%{http_code}" -c /tmp/cookies.txt \
+            -X POST http://127.0.0.1/api/auth/login \
+            -H "Content-Type: application/json" \
+            -d '{"username_or_email":"smoke_user","password":"SmokeStr0ngPassword!2026"}')
+          echo "Login status: ${LOGIN_CODE}"
+          test "${LOGIN_CODE}" = "200"
+
+          # 5. Make authenticated follow-up requests reusing the same cookies
+          ME_CODE=$(curl -s -o /tmp/me.json -w "%{http_code}" -b /tmp/cookies.txt http://127.0.0.1/api/auth/me)
+          echo "/api/auth/me status: ${ME_CODE} body=$(cat /tmp/me.json)"
+          test "${ME_CODE}" = "200"
+
+          CSRF_TOKEN=$(awk '$6=="cybershield_csrf" {print $7}' /tmp/cookies.txt)
+          SCAN_CODE=$(curl -s -o /tmp/scan.json -w "%{http_code}" -b /tmp/cookies.txt \
+            -X POST http://127.0.0.1/api/url/scan \
+            -H "Content-Type: application/json" \
+            -H "X-CSRF-Token: ${CSRF_TOKEN}" \
+            -d '{"url":"https://docs.python.org/3/"}')
+          echo "/api/url/scan status: ${SCAN_CODE}"
+          test "${SCAN_CODE}" = "200"
+
+      - name: Print Docker Compose diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker compose logs --no-color --tail=200 || true
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v
 
   zap-baseline-scan:
     runs-on: ubuntu-latest

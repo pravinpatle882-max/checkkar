@@ -208,9 +208,10 @@ def analyze_network_dataframe(
     effective_source_ip = source_ip or (flagged_source_ips[0]["src_ip"] if flagged_source_ips else None)
     threat_breakdown = dict(threat_counter)
 
+    safe_filename = (filename or "upload.csv").strip()[:255] or "upload.csv"
     log_entry = NetworkAnalysisLog(
         owner_user_id=owner_user_id,
-        filename=filename,
+        filename=safe_filename,
         total_rows=len(findings),
         malicious_rows=len(flagged_rows),
         risk_score=overall_risk,

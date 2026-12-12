@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -10,7 +11,6 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -26,6 +26,7 @@ from app.rate_limit import build_limiter, get_client_ip, limiter
 from app.services.auth_service import CSRF_COOKIE_NAME, hash_password
 from app.services.email_service import SMTPEmailProvider, clear_dev_outbox, get_email_provider
 from app.services.model_loader import ModelRegistry
+from tests.db_helper import create_test_engine_and_session
 
 
 def _valid_prod_kwargs() -> dict:
@@ -74,6 +75,18 @@ def test_alembic_initial_migration_creates_all_tables_and_normalizes_postgres_ur
     s = Settings(database_url="postgres://user:pass@pg-host:5432/cybershield")
     assert s.effective_database_url == "postgresql://user:pass@pg-host:5432/cybershield"
     assert s.is_sqlite is False
+
+    env_db = (os.getenv("DATABASE_URL") or "").strip()
+    if env_db.startswith(("postgresql://", "postgres://")):
+        pg_eng = create_engine(s.build_engine(env_db).url if hasattr(s, "build_engine") else env_db.replace("postgres://", "postgresql://", 1))
+        try:
+            pg_tables = set(inspect(pg_eng).get_table_names())
+            assert {"alembic_version", "users", "url_scan_logs", "scan_feedback"}.issubset(pg_tables)
+            with pg_eng.connect() as conn:
+                pg_ver = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
+            assert pg_ver == "0001_initial_schema"
+        finally:
+            pg_eng.dispose()
 
 
 def test_production_guards_fail_loudly_on_missing_or_default_config():
@@ -136,10 +149,7 @@ def test_versioned_model_registry_health_and_scan_outputs(tmp_path):
     assert bad_reg.status_map()["phishing_url"] is False
     assert "phishing_url" in bad_reg.load_errors
 
-    db_file = tmp_path / "phase3_models.db"
-    engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args={"check_same_thread": False})
-    TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
-    Base.metadata.create_all(bind=engine)
+    engine, TestingSession, _ = create_test_engine_and_session(tmp_path, "phase3_models.db")
 
     def override_db():
         db = TestingSession()
@@ -219,10 +229,7 @@ def test_smtp_error_and_admin_approval_mode_invite_only_beta(tmp_path, monkeypat
         get_settings.cache_clear()
 
     # Invite-only beta workflow: ADMIN_APPROVAL_MODE=on creates inactive user until admin approves
-    db_file = tmp_path / "phase3_beta.db"
-    engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args={"check_same_thread": False})
-    TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
-    Base.metadata.create_all(bind=engine)
+    engine, TestingSession, _ = create_test_engine_and_session(tmp_path, "phase3_beta.db")
 
     with TestingSession() as db:
         db.add(

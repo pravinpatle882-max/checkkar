@@ -14,7 +14,19 @@
       "destination": "https://cybershield-backend.onrender.com/metrics/:path*"
     },
     {
-      "source": "/((?!api/|metrics/|assets/|health).*)",
+      "source": "/docs",
+      "destination": "https://cybershield-backend.onrender.com/docs"
+    },
+    {
+      "source": "/redoc",
+      "destination": "https://cybershield-backend.onrender.com/redoc"
+    },
+    {
+      "source": "/openapi.json",
+      "destination": "https://cybershield-backend.onrender.com/openapi.json"
+    },
+    {
+      "source": "/((?!api/|metrics/|assets/|health|docs|redoc|openapi\\.json).*)",
       "destination": "/index.html"
     }
   ]

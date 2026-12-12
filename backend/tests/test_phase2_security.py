@@ -14,8 +14,7 @@ from unittest.mock import patch
 import jwt
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from tests.db_helper import create_test_engine_and_session
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
@@ -39,11 +38,8 @@ from app.services.explain import _validate_gemini_response_schema, build_gemini_
 
 @pytest.fixture()
 def isolated_clients(tmp_path):
-    """Yield `(create_client, SessionLocal)` backed by an isolated temp SQLite DB with fresh rate limits."""
-    db_file = tmp_path / "phase2_test.db"
-    engine = create_engine(f"sqlite:///{db_file.as_posix()}", connect_args={"check_same_thread": False})
-    TestingSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
-    Base.metadata.create_all(bind=engine)
+    """Yield `(create_client, SessionLocal)` backed by CI PostgreSQL (when configured) or isolated SQLite."""
+    engine, TestingSession, _ = create_test_engine_and_session(tmp_path, "phase2_test.db")
 
     def override_db():
         db = TestingSession()
