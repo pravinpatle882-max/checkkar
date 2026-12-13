@@ -1,20 +1,32 @@
 # CyberShield AI — Explainable Multi-Layer Cyber Threat Detection & Intelligence Platform
 
-A full-stack college mini project running locally on `localhost`, combining real Scikit-Learn ML models, FastAPI + SQLite, a multi-layer correlation engine, Gemini AI / template explainability, PDF incident reporting, and a React + Tailwind + Recharts SOC dashboard.
+A full-stack explainable cyber threat detection platform combining trained Scikit-Learn ML models (Phishing URL, Suspicious Login, and Network Log analysis), FastAPI + SQLAlchemy (`SQLite` locally / `PostgreSQL` + `Alembic` in production), a multi-layer correlation engine, Gemini AI / deterministic template explainability, ReportLab PDF incident reporting, and a React + Tailwind + Recharts SOC dashboard.
+
+> **Live Deployment & Security:** See [DEPLOY.md](./DEPLOY.md) for Render (PostgreSQL + Docker backend) and Vercel (React frontend) deployment, and [SECURITY.md](./SECURITY.md) for implemented hardening controls.
 
 ## Project Layout
 
 ```text
 cybershield-ai/
 ├── start.bat               # One-click Windows launcher for Backend + Frontend
-├── README.md               # Full-stack setup and demo instructions
-├── backend/                # FastAPI + SQLAlchemy + Scikit-Learn ML pipeline
+├── docker-compose.yml      # Production Docker stack (Postgres, Redis, Backend, Nginx Frontend)
+├── DEPLOY.md               # Step-by-step Render + Vercel + Docker deployment guide
+├── SECURITY.md             # Phase 2 security controls, boundaries & reporting
+├── DEMO_SCRIPT.md          # 5-minute examiner walkthrough script
+├── VIVA_QA.md              # 20 examiner Q&As based on the implementation
+├── README.md               # Full-stack setup, evaluations, and deployment notes
+├── backend/                # FastAPI + Alembic + SQLAlchemy + Scikit-Learn ML pipeline
 │   ├── .env.example
+│   ├── Dockerfile
+│   ├── alembic/
 │   ├── requirements.txt
 │   ├── app/
 │   └── ml/
 └── frontend/               # React (Vite) + Tailwind CSS + Recharts + lucide-react
     ├── .env.example
+    ├── Dockerfile
+    ├── nginx.conf
+    ├── vercel.json
     ├── package.json
     └── src/
 ```
