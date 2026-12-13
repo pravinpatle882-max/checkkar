@@ -21,6 +21,7 @@ from app.services.auth_service import (
     approve_pending_user,
     authenticate_user,
     complete_password_reset,
+    delete_current_user_and_data,
     get_current_user,
     list_pending_users,
     logout_session,
@@ -31,6 +32,7 @@ from app.services.auth_service import (
     rotate_refresh_session,
     verify_email_token,
 )
+from app.services.retention_service import purge_old_scan_history
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 admin_router = APIRouter(prefix="/api/admin/users", tags=["Admin Users"])
@@ -92,6 +94,16 @@ def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
         email_verified=bool(current_user.email_verified),
         created_at=current_user.created_at,
     )
+
+
+@router.delete("/me")
+def delete_me(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Permanently delete the authenticated user account and all associated telemetry data."""
+    return delete_current_user_and_data(current_user, response, db)
 
 
 @router.post("/verify-email")
@@ -158,3 +170,13 @@ def approve_user(
         message=f"User '{approved.username}' approved and activated.",
         user=approved,
     )
+
+
+@admin_router.post("/cleanup-retention")
+def run_retention_cleanup(
+    retention_days: int | None = None,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict:
+    """Delete scan history, incidents, reports, feedback, and expired tokens older than 90 days."""
+    return purge_old_scan_history(db, retention_days=retention_days)

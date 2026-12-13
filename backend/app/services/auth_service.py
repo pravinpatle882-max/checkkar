@@ -16,11 +16,22 @@ from jwt import PyJWTError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
-from app.database import get_db
+from app.config import Settings, get_settings
+from app.database import SessionLocal, get_db
 from app.logging_config import get_logger
-from app.models import AuthToken, RefreshToken, User, utc_now
-from app.schemas import AuthLoginRequest, AuthRegisterRequest, AuthResponse, UserOut
+from app.models import (
+    AuthToken,
+    CorrelatedIncident,
+    IncidentReport,
+    LoginAnalysisLog,
+    NetworkAnalysisLog,
+    RefreshToken,
+    ScanFeedback,
+    UrlScanLog,
+    User,
+    utc_now,
+)
+from app.schemas import AuthLoginRequest, AuthRegisterRequest, AuthResponse, UserOut, validate_strong_password
 from app.services.email_service import send_password_reset_email, send_verification_email
 
 logger = get_logger("auth")
@@ -489,6 +500,89 @@ def approve_pending_user(user_id: int, admin_user: User, db: Session) -> UserOut
     db.refresh(user)
     logger.info("Admin approved user account (target_user_id=%s, admin_id=%s)", user.id, admin_user.id)
     return _user_to_out(user)
+
+
+def delete_current_user_and_data(user: User, response: Response, db: Session) -> dict:
+    """Permanently delete the authenticated user and every owned scan, incident, report, token, and feedback."""
+    uid = user.id
+    deleted_reports = db.query(IncidentReport).filter(IncidentReport.owner_user_id == uid).delete(synchronize_session=False)
+    deleted_incidents = (
+        db.query(CorrelatedIncident).filter(CorrelatedIncident.owner_user_id == uid).delete(synchronize_session=False)
+    )
+    deleted_feedback = db.query(ScanFeedback).filter(ScanFeedback.owner_user_id == uid).delete(synchronize_session=False)
+    deleted_urls = db.query(UrlScanLog).filter(UrlScanLog.owner_user_id == uid).delete(synchronize_session=False)
+    deleted_logins = db.query(LoginAnalysisLog).filter(LoginAnalysisLog.owner_user_id == uid).delete(synchronize_session=False)
+    deleted_network = (
+        db.query(NetworkAnalysisLog).filter(NetworkAnalysisLog.owner_user_id == uid).delete(synchronize_session=False)
+    )
+    db.query(RefreshToken).filter(RefreshToken.user_id == uid).delete(synchronize_session=False)
+    db.query(AuthToken).filter(AuthToken.user_id == uid).delete(synchronize_session=False)
+    db.query(User).filter(User.id == uid).delete(synchronize_session=False)
+    db.commit()
+
+    clear_auth_cookies(response)
+    logger.info("User account and owned data deleted (user_id=%s)", uid)
+    return {
+        "status": "deleted",
+        "user_id": uid,
+        "deleted": {
+            "reports": int(deleted_reports or 0),
+            "incidents": int(deleted_incidents or 0),
+            "feedback": int(deleted_feedback or 0),
+            "url_scans": int(deleted_urls or 0),
+            "login_analyses": int(deleted_logins or 0),
+            "network_analyses": int(deleted_network or 0),
+        },
+    }
+
+
+def bootstrap_initial_admin(settings_override: Optional[Settings] = None, db_session: Optional[Session] = None) -> bool:
+    """Create one initial admin from ADMIN_BOOTSTRAP_EMAIL/PASSWORD if no admin exists yet; ignore afterwards."""
+    cfg = settings_override or get_settings()
+    email = (cfg.admin_bootstrap_email or "").strip().lower()
+    password = cfg.admin_bootstrap_password or ""
+    if not email or not password:
+        return False
+
+    owns_session = db_session is None
+    db = db_session or SessionLocal()
+    try:
+        existing_admin = db.query(User).filter(User.role == "admin").first()
+        if existing_admin is not None:
+            return False
+
+        validate_strong_password(password)
+        existing_user = db.query(User).filter(User.email == email).first()
+        if existing_user is not None:
+            existing_user.role = "admin"
+            existing_user.is_active = True
+            existing_user.email_verified = True
+            existing_user.hashed_password = hash_password(password)
+            db.commit()
+            logger.info("Bootstrapped existing user to initial admin (user_id=%s)", existing_user.id)
+            return True
+
+        base_name = "".join(ch for ch in email.split("@", 1)[0] if ch.isalnum() or ch in "._-")[:48] or "admin"
+        username = base_name if len(base_name) >= 3 else f"{base_name}_admin"
+        if db.query(User).filter(User.username == username).first() is not None:
+            username = f"{username[:56]}_{secrets.token_hex(3)}"
+
+        admin_user = User(
+            username=username,
+            email=email,
+            hashed_password=hash_password(password),
+            role="admin",
+            is_active=True,
+            email_verified=True,
+        )
+        db.add(admin_user)
+        db.commit()
+        db.refresh(admin_user)
+        logger.info("Bootstrapped initial admin user (user_id=%s)", admin_user.id)
+        return True
+    finally:
+        if owns_session:
+            db.close()
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:

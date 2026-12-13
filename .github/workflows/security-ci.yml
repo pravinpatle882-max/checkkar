@@ -2,9 +2,9 @@ name: CyberShield AI Security CI
 
 on:
   push:
-    branches: [main, public-beta]
+    branches: [main, public-beta, checkkar-live]
   pull_request:
-    branches: [main, public-beta]
+    branches: [main, public-beta, checkkar-live]
 
 jobs:
   backend-tests-and-audit:

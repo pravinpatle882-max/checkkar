@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Link, Outlet, useLocation } from "react-router-dom";
 import {
   Activity,
   BarChart3,
@@ -35,6 +35,7 @@ const NAV_ITEMS = [
 
 const PAGE_TITLES = {
   "/": "Security Operations Dashboard",
+  "/dashboard": "Security Operations Dashboard",
   "/url-scanner": "Phishing URL Scanner",
   "/network-analyzer": "Network Log Analyzer",
   "/login-monitor": "Login Activity Monitor",
@@ -52,7 +53,7 @@ export default function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const pageTitle = PAGE_TITLES[location.pathname] || "CyberShield AI";
+  const pageTitle = PAGE_TITLES[location.pathname] || "CheckKar";
 
   const SidebarContent = ({ isMobile = false }) => (
     <div className="flex h-full flex-col justify-between">
@@ -65,10 +66,10 @@ export default function Layout() {
             {(!collapsed || isMobile) && (
               <div className="truncate">
                 <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
-                  CyberShield <span className="text-cyan-500">AI</span>
+                  Check<span className="text-cyan-500">Kar</span>
                 </div>
-                <div className="text-[10px] font-medium uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  Multi-Layer SOC
+                <div className="truncate text-[10px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+                  Check any link before you click
                 </div>
               </div>
             )}
@@ -221,6 +222,17 @@ export default function Layout() {
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
           <Outlet />
         </main>
+
+        <footer className="border-t border-slate-200 bg-white/70 px-4 py-3 text-xs text-slate-500 dark:border-slate-800/90 dark:bg-[#080f1e]/80 dark:text-slate-400 sm:px-6">
+          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 sm:flex-row">
+            <span>CheckKar is a beta educational tool. Results are predictions, not guarantees.</span>
+            <nav className="flex items-center gap-4">
+              <Link to="/privacy" className="hover:text-cyan-500">Privacy</Link>
+              <Link to="/terms" className="hover:text-cyan-500">Terms</Link>
+              <Link to="/contact" className="hover:text-cyan-500">Contact</Link>
+            </nav>
+          </div>
+        </footer>
       </div>
     </div>
   );

@@ -1,8 +1,9 @@
 /**
- * Centralized CyberShield AI HTTP client.
+ * Centralized CheckKar HTTP client.
+ * - Relative URLs only when VITE_API_URL is empty (same-site Vercel/Nginx/Vite rewrites -> SameSite=Lax cookies work)
  * - Uses httpOnly Secure SameSite=Lax cookies (`credentials: "include"`) — zero JWTs in sessionStorage/localStorage
  * - Automatically attaches X-CSRF-Token from `cybershield_csrf` cookie on state-changing requests
- * - Automatically attempts single-flight token refresh via POST /api/auth/refresh on HTTP 401
+ * - Cold-start resilience: automatic retries with backoff up to 90s for /health, login, and scans
  */
 
 export const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
@@ -10,8 +11,22 @@ export const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/,
 let onUnauthorizedCallback = null;
 let refreshPromise = null;
 
+const wakeListeners = new Set();
+let currentWakeState = { waking: false, attempt: 1, elapsedSec: 0, label: "" };
+
 export function setOnUnauthorized(cb) {
   onUnauthorizedCallback = cb;
+}
+
+export function subscribeWakeState(listener) {
+  wakeListeners.add(listener);
+  listener(currentWakeState);
+  return () => wakeListeners.delete(listener);
+}
+
+function emitWakeState(next) {
+  currentWakeState = next;
+  wakeListeners.forEach((fn) => fn(next));
 }
 
 export function getCsrfToken() {
@@ -50,6 +65,101 @@ async function tryRefreshSession() {
   return refreshPromise;
 }
 
+function shouldUseColdStartWake(path) {
+  return (
+    path === "/health" ||
+    path.startsWith("/api/auth/login") ||
+    path.startsWith("/api/auth/register") ||
+    path === "/api/url/scan" ||
+    path === "/api/login/analyze" ||
+    path === "/api/network/analyze" ||
+    path === "/api/explain" ||
+    path === "/api/dashboard/summary"
+  );
+}
+
+function wakeLabelForPath(path) {
+  if (path === "/health") return "Checking backend status...";
+  if (path.startsWith("/api/auth/")) return "Connecting to authentication service...";
+  return "Running security analysis...";
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithColdStartRetry(url, fetchOptions, path) {
+  if (!shouldUseColdStartWake(path)) {
+    try {
+      return await fetch(url, fetchOptions);
+    } catch {
+      throw new Error("Unable to reach the server. Please check your connection and try again.");
+    }
+  }
+
+  const MAX_WAKE_MS = 90000;
+  const ATTEMPT_TIMEOUT_MS = 18000;
+  const startedAt = Date.now();
+  const label = wakeLabelForPath(path);
+  let attempt = 1;
+  let wokeOverlayShown = false;
+
+  const ticker = setInterval(() => {
+    const elapsedSec = (Date.now() - startedAt) / 1000;
+    if (elapsedSec >= 2.2 || attempt > 1) {
+      wokeOverlayShown = true;
+      emitWakeState({ waking: true, attempt, elapsedSec, label });
+    }
+  }, 500);
+
+  try {
+    while (true) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
+      let response = null;
+      let transientError = false;
+
+      try {
+        response = await fetch(url, { ...fetchOptions, signal: controller.signal });
+        if (response.status === 502 || response.status === 503 || response.status === 504) {
+          transientError = true;
+        }
+      } catch {
+        transientError = true;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (!transientError && response) {
+        return response;
+      }
+
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs >= MAX_WAKE_MS) {
+        throw new Error(
+          "The server is taking longer than expected to wake up. Please try again in a few seconds."
+        );
+      }
+
+      wokeOverlayShown = true;
+      const backoffMs = Math.min(2000 * attempt, 10000, Math.max(500, MAX_WAKE_MS - elapsedMs));
+      emitWakeState({
+        waking: true,
+        attempt,
+        elapsedSec: elapsedMs / 1000,
+        label,
+      });
+      attempt += 1;
+      await sleep(backoffMs);
+    }
+  } finally {
+    clearInterval(ticker);
+    if (wokeOverlayShown || currentWakeState.waking) {
+      emitWakeState({ waking: false, attempt: 1, elapsedSec: 0, label: "" });
+    }
+  }
+}
+
 async function request(path, options = {}) {
   const {
     method = "GET",
@@ -71,12 +181,16 @@ async function request(path, options = {}) {
     }
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: upperMethod,
-    credentials: "include",
-    headers,
-    body: isFormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const response = await fetchWithColdStartRetry(
+    `${API_BASE_URL}${path}`,
+    {
+      method: upperMethod,
+      credentials: "include",
+      headers,
+      body: isFormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
+    },
+    path
+  );
 
   if (response.status === 401 && !skipAuthRedirect && !path.startsWith("/api/auth/")) {
     if (!_retried) {
@@ -142,7 +256,7 @@ export async function downloadPdfBlob(path, filename) {
 export const api = {
   health: () => request("/health", { skipAuthRedirect: true }),
 
-  // Auth (cookie-based access + refresh + email verification/reset)
+  // Auth (cookie-based access + refresh + email verification/reset + deletion)
   register: (payload) =>
     request("/api/auth/register", { method: "POST", body: payload, skipAuthRedirect: true }),
   login: (payload) =>
@@ -152,6 +266,8 @@ export const api = {
   refresh: () =>
     request("/api/auth/refresh", { method: "POST", skipAuthRedirect: true }),
   me: () => request("/api/auth/me", { skipAuthRedirect: true }),
+  deleteAccount: () =>
+    request("/api/auth/me", { method: "DELETE", skipAuthRedirect: true }),
   verifyEmail: (token) =>
     request("/api/auth/verify-email", { method: "POST", body: { token }, skipAuthRedirect: true }),
   resendVerification: (email) =>
@@ -201,7 +317,7 @@ export const api = {
     request("/api/reports/generate", { method: "POST", body: { incident_id: incidentId } }),
   getReports: () => request("/api/reports"),
   getReport: (id) => request(`/api/reports/${id}`),
-  downloadReportPdf: (id) => downloadPdfBlob(`/api/reports/${id}/pdf`, `cybershield_report_${id}.pdf`),
+  downloadReportPdf: (id) => downloadPdfBlob(`/api/reports/${id}/pdf`, `checkkar_report_${id}.pdf`),
 
   // Model Metrics
   getModelMetrics: () => request("/api/models/metrics"),

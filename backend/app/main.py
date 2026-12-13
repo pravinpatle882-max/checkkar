@@ -30,7 +30,7 @@ from app.routers import (
     url_router,
 )
 from app.schemas import HealthResponse
-from app.services.auth_service import verify_csrf_protection
+from app.services.auth_service import bootstrap_initial_admin, verify_csrf_protection
 from app.services.model_loader import registry
 from app.services.threat_intel import threat_intel_service
 
@@ -62,6 +62,7 @@ async def lifespan(application: FastAPI):
     configure_logging()
     init_sentry(cfg.sentry_dsn, environment=cfg.environment, traces_sample_rate=cfg.sentry_traces_sample_rate)
     init_db(cfg)
+    bootstrap_initial_admin(cfg)
     METRICS_DIR.mkdir(parents=True, exist_ok=True)
     registry.load_all(cfg)
     threat_intel_service.load_local_feed()

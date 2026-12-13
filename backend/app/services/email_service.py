@@ -93,21 +93,23 @@ def clear_dev_outbox() -> None:
 
 def send_verification_email(to_email: str, username: str, token: str) -> None:
     settings = get_settings()
+    app_label = settings.app_name or "CheckKar"
     link = f"{settings.frontend_url.rstrip('/')}/verify-email?token={token}"
     body = (
         f"Hello {username},\n\n"
-        f"Verify your CyberShield AI account using this single-use link (expires in 24 hours):\n"
+        f"Verify your {app_label} account using this single-use link (expires in 24 hours):\n"
         f"{link}\n"
     )
-    get_email_provider().send(to_email, "Verify your CyberShield AI email", body)
+    get_email_provider().send(to_email, f"Verify your {app_label} email", body)
 
 
 def send_password_reset_email(to_email: str, username: str, token: str) -> None:
     settings = get_settings()
+    app_label = settings.app_name or "CheckKar"
     link = f"{settings.frontend_url.rstrip('/')}/reset-password?token={token}"
     body = (
         f"Hello {username},\n\n"
-        f"Reset your CyberShield AI password using this single-use link (expires in 30 minutes):\n"
+        f"Reset your {app_label} password using this single-use link (expires in 30 minutes):\n"
         f"{link}\n"
     )
-    get_email_provider().send(to_email, "Reset your CyberShield AI password", body)
+    get_email_provider().send(to_email, f"Reset your {app_label} password", body)

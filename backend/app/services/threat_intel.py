@@ -145,7 +145,7 @@ def check_google_safe_browsing(
     timeout = float(timeout_seconds or settings.external_lookup_timeout_seconds)
     endpoint = f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={api_key}"
     payload = {
-        "client": {"clientId": "cybershield-ai", "clientVersion": "2.0.0"},
+        "client": {"clientId": "checkkar", "clientVersion": "2.0.0"},
         "threatInfo": {
             "threatTypes": ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE"],
             "platformTypes": ["ANY_PLATFORM"],

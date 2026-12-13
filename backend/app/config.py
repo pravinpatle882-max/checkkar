@@ -31,6 +31,7 @@ _WEAK_SECRETS = {
     "csrf-secret",
     "default",
     "cybershield",
+    "checkkar",
 }
 
 
@@ -45,9 +46,9 @@ def _is_placeholder_or_weak(value: str, min_len: int = 16) -> bool:
 
 
 class Settings(BaseSettings):
-    """Runtime settings for CyberShield AI."""
+    """Runtime settings for CheckKar (internal engine: CyberShield)."""
 
-    app_name: str = "CyberShield AI"
+    app_name: str = "CheckKar"
     environment: str = "development"
     app_secret_key: str = ""
     jwt_secret_key: str = ""
@@ -60,17 +61,20 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 15
     cookie_secure: bool = True
 
-    # Account lockout, invite-only approval & email verification/reset
+    # Account lockout, invite-only approval, admin bootstrap & email verification/reset
     max_failed_login_attempts: int = 5
     lockout_minutes: int = 15
     admin_approval_mode: str = "off"
+    admin_bootstrap_email: str = ""
+    admin_bootstrap_password: str = ""
+    retention_days: int = 90
     email_backend: str = "console"
     frontend_url: str = "http://localhost:5173"
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
-    smtp_from: str = "noreply@cybershield.local"
+    smtp_from: str = "noreply@checkkar.local"
 
     # Database & caching / rate-limiting
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'cybershield.db').as_posix()}"
@@ -207,7 +211,7 @@ class Settings(BaseSettings):
                 errors.append("SMTP_HOST must be configured to a real mail host in production.")
             if not self.smtp_user.strip() or not self.smtp_password.strip():
                 errors.append("SMTP_USER and SMTP_PASSWORD must be configured in production.")
-            if not self.smtp_from.strip() or self.smtp_from.strip().lower() == "noreply@cybershield.local":
+            if not self.smtp_from.strip() or self.smtp_from.strip().lower() in ("noreply@cybershield.local", "noreply@checkkar.local"):
                 errors.append("SMTP_FROM must be set to a real sender address in production.")
 
         if errors:

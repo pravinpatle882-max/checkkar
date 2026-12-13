@@ -56,7 +56,7 @@ export default function ReportsPage() {
     setDownloadingId(reportId);
     try {
       await api.downloadReportPdf(reportId);
-      toast.success(`Downloaded cybershield_report_${reportId}.pdf`);
+      toast.success(`Downloaded checkkar_report_${reportId}.pdf`);
     } catch (err) {
       toast.error(err.message || "PDF download failed.");
     } finally {
@@ -67,7 +67,7 @@ export default function ReportsPage() {
   const handleCopySummary = async () => {
     if (!selected) return;
     const text = [
-      `CyberShield AI Incident Report #${selected.id} (Incident #${selected.incident_id})`,
+      `CheckKar Incident Report #${selected.id} (Incident #${selected.incident_id})`,
       `Severity: ${selected.severity} | Combined Risk: ${selected.ml_scores?.combined_score ?? 0}/100`,
       `Summary: ${selected.evidence?.summary || ""}`,
       `What Was Detected: ${selected.ai_explanation?.what_was_detected || ""}`,

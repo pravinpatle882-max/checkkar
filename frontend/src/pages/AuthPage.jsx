@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Activity, AlertCircle, CheckCircle2, KeyRound, Lock, Mail, Shield, Terminal, User } from "lucide-react";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -70,7 +70,7 @@ export default function AuthPage({ initialMode = "login" }) {
         toast.success("Account created. Check email logs for verification link.");
       } else if (mode === "login") {
         await login(usernameOrEmail.trim(), password);
-        toast.success("Welcome back to CyberShield AI.");
+        toast.success("Welcome back to CheckKar.");
       } else if (mode === "forgot") {
         const res = await api.forgotPassword(email.trim());
         setInfoMsg(res.message || "If an account matches, a reset link has been sent.");
@@ -103,10 +103,10 @@ export default function AuthPage({ initialMode = "login" }) {
           </div>
           <div>
             <div className="text-xl font-bold tracking-tight">
-              CyberShield <span className="text-cyan-400">AI</span>
+              Check<span className="text-cyan-400">Kar</span>
             </div>
-            <div className="text-xs uppercase tracking-widest text-cyan-300/70">
-              Multi-Layer Threat Intelligence
+            <div className="text-xs tracking-wide text-cyan-300/80">
+              Check any link before you click
             </div>
           </div>
         </div>
@@ -149,7 +149,7 @@ export default function AuthPage({ initialMode = "login" }) {
 
         <div className="relative z-10 flex items-center gap-2 text-xs text-slate-500">
           <Activity className="h-4 w-4 text-cyan-500" />
-          <span>Localhost SOC Edition • Scikit-Learn + FastAPI + React</span>
+          <span>CheckKar Beta • checkkar.in • Free Educational Threat Scanner</span>
         </div>
       </div>
 
@@ -158,7 +158,7 @@ export default function AuthPage({ initialMode = "login" }) {
         <div className="glass-card w-full max-w-md border-cyan-500/25 p-8">
           <div className="mb-6 flex items-center gap-2.5 lg:hidden">
             <Shield className="h-6 w-6 text-cyan-400" />
-            <span className="text-lg font-bold">CyberShield AI</span>
+            <span className="text-lg font-bold">Check<span className="text-cyan-400">Kar</span></span>
           </div>
 
           <div className="mb-6 flex rounded-lg border border-slate-800 bg-[#070d1b] p-1">
@@ -239,7 +239,7 @@ export default function AuthPage({ initialMode = "login" }) {
                     <input
                       type="email"
                       className="cyber-input pl-10"
-                      placeholder="analyst@cybershield.local"
+                      placeholder="you@example.com"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       required
@@ -257,7 +257,7 @@ export default function AuthPage({ initialMode = "login" }) {
                   <input
                     type="email"
                     className="cyber-input pl-10"
-                    placeholder="analyst@cybershield.local"
+                    placeholder="you@example.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
@@ -291,7 +291,7 @@ export default function AuthPage({ initialMode = "login" }) {
                   <input
                     type="text"
                     className="cyber-input pl-10"
-                    placeholder="analyst1 or analyst@cybershield.local"
+                    placeholder="analyst1 or you@example.com"
                     value={usernameOrEmail}
                     onChange={(e) => setUsernameOrEmail(e.target.value)}
                     required
@@ -351,6 +351,15 @@ export default function AuthPage({ initialMode = "login" }) {
               )}
             </div>
           </form>
+
+          <div className="mt-6 border-t border-slate-800/80 pt-4 text-center text-[11px] text-slate-400">
+            <p>CheckKar is a beta educational tool. Results are predictions, not guarantees.</p>
+            <div className="mt-1.5 flex justify-center gap-4">
+              <Link to="/privacy" className="hover:text-cyan-400">Privacy</Link>
+              <Link to="/terms" className="hover:text-cyan-400">Terms</Link>
+              <Link to="/contact" className="hover:text-cyan-400">Contact</Link>
+            </div>
+          </div>
         </div>
       </div>
     </div>

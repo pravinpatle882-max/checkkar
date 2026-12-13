@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Generator, Optional
+from urllib.parse import urlparse
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
@@ -15,7 +16,7 @@ logger = get_logger("database")
 
 
 def build_engine(database_url: str) -> Engine:
-    """Create a SQLAlchemy Engine tuned for either SQLite (local dev) or PostgreSQL (production)."""
+    """Create a SQLAlchemy Engine tuned for SQLite (dev) or external SSL PostgreSQL (Neon/Supabase)."""
     normalized = database_url.strip()
     if normalized.startswith("postgres://"):
         normalized = "postgresql://" + normalized[len("postgres://") :]
@@ -29,11 +30,19 @@ def build_engine(database_url: str) -> Engine:
             future=True,
         )
 
+    parsed = urlparse(normalized)
+    host = (parsed.hostname or "").lower()
+    query_lower = (parsed.query or "").lower()
+    pg_connect_args = {}
+    if "sslmode=" not in query_lower and host not in ("", "localhost", "127.0.0.1", "postgres", "db"):
+        pg_connect_args["sslmode"] = "require"
+
     return create_engine(
         normalized,
+        connect_args=pg_connect_args,
         pool_pre_ping=True,
-        pool_size=5,
-        max_overflow=10,
+        pool_size=3,
+        max_overflow=5,
         future=True,
     )
 

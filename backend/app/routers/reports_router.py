@@ -56,5 +56,5 @@ def download_report_pdf(
 ) -> Response:
     """Generate and download a PDF version of the user's incident report."""
     pdf_bytes = build_report_pdf(report_id, db, owner_user_id=current_user.id)
-    headers = {"Content-Disposition": f'attachment; filename="cybershield_report_{report_id}.pdf"'}
+    headers = {"Content-Disposition": f'attachment; filename="checkkar_report_{report_id}.pdf"'}
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)

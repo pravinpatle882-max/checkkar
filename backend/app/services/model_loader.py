@@ -46,15 +46,18 @@ class ModelRegistry:
         self.active_versions: Dict[str, str] = {}
         self.resolved_files: Dict[str, str] = {}
 
-    def load_all(self, settings_override: Optional[Settings] = None) -> None:
-        """Load active versioned .joblib bundles configured in Settings."""
+    def load_all(self, settings_override: Optional[Settings] = None, force: bool = False) -> None:
+        """Load active versioned .joblib bundles once at startup (unless force=True)."""
         cfg = settings_override or get_settings()
-        self.load_errors.clear()
-        self.active_versions = {
+        target_versions = {
             "phishing_url": cfg.model_version_phishing.strip().lstrip("v"),
             "suspicious_login": cfg.model_version_login.strip().lstrip("v"),
             "network_log": cfg.model_version_network.strip().lstrip("v"),
         }
+        if not force and self.active_versions == target_versions and all(self.status_map().values()):
+            return
+        self.load_errors.clear()
+        self.active_versions = target_versions
         self.phishing_bundle = self._load_bundle("phishing_url", self.active_versions["phishing_url"])
         self.login_bundle = self._load_bundle("suspicious_login", self.active_versions["suspicious_login"])
         self.network_bundle = self._load_bundle("network_log", self.active_versions["network_log"])

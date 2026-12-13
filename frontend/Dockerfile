@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY index.html vite.config.js tailwind.config.js postcss.config.js ./
+COPY public ./public
 COPY src ./src
 
 # Keep VITE_API_URL empty so requests stay same-origin (/api/* proxied by nginx)

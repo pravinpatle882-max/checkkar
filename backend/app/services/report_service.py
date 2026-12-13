@@ -161,7 +161,14 @@ def build_report_pdf(report_id: int, db: Session, owner_user_id: int) -> bytes:
     )
 
     elements = []
-    elements.append(Paragraph("CyberShield AI — Security Incident Report", title_style))
+    elements.append(Paragraph("CheckKar — Security Incident Report", title_style))
+    elements.append(
+        Paragraph(
+            "<i>Check any link before you click • Educational beta assessment (predictions, not guarantees)</i>",
+            body_style,
+        )
+    )
+    elements.append(Spacer(1, 4))
     elements.append(
         Paragraph(
             f"<b>Report ID:</b> #{report.id} &nbsp;&nbsp;|&nbsp;&nbsp; "

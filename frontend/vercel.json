@@ -3,27 +3,27 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://cybershield-backend.onrender.com/api/:path*"
+      "destination": "https://BACKEND_URL/api/:path*"
     },
     {
       "source": "/health",
-      "destination": "https://cybershield-backend.onrender.com/health"
+      "destination": "https://BACKEND_URL/health"
     },
     {
       "source": "/metrics/:path*",
-      "destination": "https://cybershield-backend.onrender.com/metrics/:path*"
+      "destination": "https://BACKEND_URL/metrics/:path*"
     },
     {
       "source": "/docs",
-      "destination": "https://cybershield-backend.onrender.com/docs"
+      "destination": "https://BACKEND_URL/docs"
     },
     {
       "source": "/redoc",
-      "destination": "https://cybershield-backend.onrender.com/redoc"
+      "destination": "https://BACKEND_URL/redoc"
     },
     {
       "source": "/openapi.json",
-      "destination": "https://cybershield-backend.onrender.com/openapi.json"
+      "destination": "https://BACKEND_URL/openapi.json"
     },
     {
       "source": "/((?!api/|metrics/|assets/|health|docs|redoc|openapi\\.json).*)",

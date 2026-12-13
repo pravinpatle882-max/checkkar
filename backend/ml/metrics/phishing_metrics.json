@@ -22,17 +22,17 @@
   ],
   "confusion_matrix_image": "/metrics/phishing_confusion_matrix.png",
   "test_samples": 30000,
-  "trained_at": "2026-12-12T09:18:29.299885+00:00",
+  "trained_at": "2026-12-13T12:02:52.035614+00:00",
   "dataset_rows": 150000,
   "feature_count": 24,
   "dataset_source": "phishing_urls.csv",
   "model_comparison": {
     "random_forest": {
       "model": "Calibrated Random Forest",
-      "accuracy": 0.9314,
-      "precision": 0.9313,
-      "recall": 0.9315,
-      "f1_score": 0.9314
+      "accuracy": 0.9133,
+      "precision": 0.9114,
+      "recall": 0.9157,
+      "f1_score": 0.9135
     },
     "hist_gradient_boosting": {
       "model": "Calibrated HistGradientBoosting",

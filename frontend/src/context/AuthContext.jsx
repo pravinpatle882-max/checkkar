@@ -60,6 +60,12 @@ export function AuthProvider({ children }) {
     navigate("/login", { replace: true });
   };
 
+  const deleteAccount = async () => {
+    await api.deleteAccount();
+    setUser(null);
+    navigate("/login", { replace: true });
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -70,6 +76,7 @@ export function AuthProvider({ children }) {
         register,
         refreshUser,
         logout,
+        deleteAccount,
       }}
     >
       {children}

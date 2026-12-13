@@ -1,0 +1,47 @@
+# Render Blueprint for CheckKar (FREE tier: 1 Web Service, external PostgreSQL via DATABASE_URL, no Redis)
+services:
+  - type: web
+    name: checkkar-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_NAME
+        value: CheckKar
+      - key: ENVIRONMENT
+        value: production
+      - key: ADMIN_APPROVAL_MODE
+        value: "on"
+      - key: EXTERNAL_LOOKUPS
+        value: "off"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: EMAIL_BACKEND
+        value: console
+      - key: RETENTION_DAYS
+        value: "90"
+      - key: MODEL_VERSION_PHISHING
+        value: 2.1.0
+      - key: MODEL_VERSION_LOGIN
+        value: 1.0.0
+      - key: MODEL_VERSION_NETWORK
+        value: 1.0.0
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CSRF_SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: ADMIN_BOOTSTRAP_EMAIL
+        sync: false
+      - key: ADMIN_BOOTSTRAP_PASSWORD
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

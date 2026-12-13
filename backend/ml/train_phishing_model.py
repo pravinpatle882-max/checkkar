@@ -100,22 +100,22 @@ def train_phishing_model(data_path: Path = DEFAULT_DATA_PATH) -> dict:
         X, y, test_size=0.20, random_state=42, stratify=y
     )
 
-    # Companion Random Forest for Saabas local feature contributions
+    # Compact Companion Random Forest for Saabas local feature contributions (memory-optimized for Render Free)
     explainer_rf = RandomForestClassifier(
-        n_estimators=150,
-        max_depth=22,
-        min_samples_leaf=2,
+        n_estimators=50,
+        max_depth=14,
+        min_samples_leaf=8,
         random_state=42,
         n_jobs=-1,
     )
     explainer_rf.fit(X_train, y_train)
 
-    # Candidate 1: Calibrated Random Forest
+    # Candidate 1: Calibrated compact Random Forest
     rf_cal = CalibratedClassifierCV(
         estimator=RandomForestClassifier(
-            n_estimators=180,
-            max_depth=24,
-            min_samples_leaf=2,
+            n_estimators=60,
+            max_depth=16,
+            min_samples_leaf=6,
             random_state=42,
             n_jobs=-1,
         ),
@@ -167,8 +167,8 @@ def train_phishing_model(data_path: Path = DEFAULT_DATA_PATH) -> dict:
         "dataset_source": str(data_path),
         "algorithm": winner_algo,
     }
-    joblib.dump(bundle, model_path)
-    print(f"Saved model bundle -> {model_path}")
+    joblib.dump(bundle, model_path, compress=3)
+    print(f"Saved compressed model bundle -> {model_path} ({model_path.stat().st_size / (1024 * 1024):.2f} MB)")
 
     return evaluate_and_save(
         model_key="phishing",
