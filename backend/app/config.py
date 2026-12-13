@@ -134,10 +134,14 @@ class Settings(BaseSettings):
 
     @property
     def effective_database_url(self) -> str:
-        """Normalize postgres:// URLs (used by some PaaS providers) to postgresql://."""
+        """Normalize copied CLI/PaaS database strings (psql '...', quotes, postgres://) cleanly."""
         url = (self.database_url or "").strip()
+        if url.lower().startswith("psql "):
+            url = url[5:].strip()
+        if len(url) >= 2 and url[0] == url[-1] and url[0] in ("'", '"'):
+            url = url[1:-1].strip()
         if url.startswith("postgres://"):
-            return "postgresql://" + url[len("postgres://") :]
+            url = "postgresql://" + url[len("postgres://") :]
         return url
 
     @property

@@ -17,7 +17,13 @@ logger = get_logger("database")
 
 def build_engine(database_url: str) -> Engine:
     """Create a SQLAlchemy Engine tuned for SQLite (dev) or external SSL PostgreSQL (Neon/Supabase)."""
-    normalized = database_url.strip()
+    normalized = (database_url or "").strip()
+    if normalized.lower().startswith("psql "):
+        normalized = normalized[5:].strip()
+    if len(normalized) >= 2 and normalized[0] == normalized[-1] and normalized[0] in ("'", '"'):
+        normalized = normalized[1:-1].strip()
+    if not normalized:
+        raise ValueError("DATABASE_URL is empty. Configure a valid PostgreSQL or SQLite URI.")
     if normalized.startswith("postgres://"):
         normalized = "postgresql://" + normalized[len("postgres://") :]
     if normalized.startswith("postgresql://"):
