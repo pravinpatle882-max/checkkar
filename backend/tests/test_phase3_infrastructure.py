@@ -44,10 +44,13 @@ def _valid_prod_kwargs() -> dict:
     }
 
 
-def test_alembic_initial_migration_creates_all_tables_and_normalizes_postgres_url(tmp_path):
+def test_alembic_initial_migration_creates_all_tables_and_normalizes_postgres_url(tmp_path, monkeypatch):
     db_file = tmp_path / "alembic_test.db"
     db_url = f"sqlite:///{db_file.as_posix()}"
+    # Even when DATABASE_URL is set in the environment, an explicit target URL must be migrated cleanly
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused:unused@127.0.0.1:5432/unused")
     run_alembic_migrations(db_url)
+    monkeypatch.undo()
 
     eng = create_engine(db_url, connect_args={"check_same_thread": False})
     try:

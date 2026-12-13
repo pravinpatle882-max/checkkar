@@ -140,6 +140,9 @@ def run_alembic_migrations(database_url: Optional[str] = None, target_engine: Op
     url = (database_url or settings.effective_database_url).strip()
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+    cfg.attributes["database_url"] = url
     cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
     eng = target_engine or (engine if url == settings.effective_database_url else build_engine(url))

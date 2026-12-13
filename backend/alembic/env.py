@@ -27,8 +27,9 @@ target_metadata = Base.metadata
 
 
 def _get_database_url() -> str:
+    explicit_url = config.attributes.get("database_url")
     env_url = os.getenv("DATABASE_URL")
-    url = (env_url or config.get_main_option("sqlalchemy.url") or get_settings().effective_database_url).strip()
+    url = (explicit_url or env_url or config.get_main_option("sqlalchemy.url") or get_settings().effective_database_url).strip()
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     if url.startswith("postgresql://"):
