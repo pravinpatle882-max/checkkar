@@ -42,7 +42,7 @@ Services started:
 ### Step C — Create Render Web Service (Backend)
 1. Click **New + -> Web Service** and connect your GitHub repo.
 2. Configure:
-   - **Root Directory:** `cybershield-ai/backend`
+   - **Root Directory:** `backend`
    - **Runtime:** `Docker` (uses `backend/Dockerfile`) — *or* Python 3.11 with Build Command `pip install -r requirements.txt` and Start Command `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers`.
    - **Health Check Path:** `/health`
 3. Set all required Environment Variables (see Section 4).
@@ -54,10 +54,10 @@ Services started:
 
 ## 3. Frontend Deployment on Vercel
 
-1. Before deploying, edit `cybershield-ai/frontend/vercel.json` and replace `https://cybershield-backend.onrender.com` with your actual Render backend URL in all three proxy rewrite rules (`/api/:path*`, `/health`, `/metrics/:path*`).
+1. Before deploying, edit `frontend/vercel.json` and replace `https://cybershield-backend.onrender.com` with your actual Render backend URL in all proxy rewrite rules (`/api/:path*`, `/health`, `/metrics/:path*`, `/docs`, `/redoc`, `/openapi.json`).
 2. In the Vercel Dashboard, click **Add New... -> Project** and import your repo.
 3. Configure Build Settings:
-   - **Root Directory:** `cybershield-ai/frontend`
+   - **Root Directory:** `frontend`
    - **Framework Preset:** `Vite`
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
