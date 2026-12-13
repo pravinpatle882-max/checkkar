@@ -291,3 +291,13 @@ def test_admin_bootstrap_runs_once_then_ignored(tmp_path):
             assert db.query(User).filter(User.email == "second@checkkar.in").first() is None
     finally:
         engine.dispose()
+
+
+def test_neon_psql_snippet_database_url_normalization():
+    from app.database import build_engine
+
+    cfg = Settings(database_url="psql 'postgres://user:pass@ep-cool-123.us-east-2.aws.neon.tech/neondb?sslmode=require'")
+    assert cfg.effective_database_url == "postgresql://user:pass@ep-cool-123.us-east-2.aws.neon.tech/neondb?sslmode=require"
+    eng = build_engine("psql 'postgresql://user:pass@ep-cool-123.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require'")
+    assert eng.dialect.driver == "psycopg"
+    eng.dispose()
