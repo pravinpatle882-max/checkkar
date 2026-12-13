@@ -3,27 +3,27 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://BACKEND_URL/api/:path*"
+      "destination": "https://checkkar-backend.onrender.com/api/:path*"
     },
     {
       "source": "/health",
-      "destination": "https://BACKEND_URL/health"
+      "destination": "https://checkkar-backend.onrender.com/health"
     },
     {
       "source": "/metrics/:path*",
-      "destination": "https://BACKEND_URL/metrics/:path*"
+      "destination": "https://checkkar-backend.onrender.com/metrics/:path*"
     },
     {
       "source": "/docs",
-      "destination": "https://BACKEND_URL/docs"
+      "destination": "https://checkkar-backend.onrender.com/docs"
     },
     {
       "source": "/redoc",
-      "destination": "https://BACKEND_URL/redoc"
+      "destination": "https://checkkar-backend.onrender.com/redoc"
     },
     {
       "source": "/openapi.json",
-      "destination": "https://BACKEND_URL/openapi.json"
+      "destination": "https://checkkar-backend.onrender.com/openapi.json"
     },
     {
       "source": "/((?!api/|metrics/|assets/|health|docs|redoc|openapi\\.json).*)",
