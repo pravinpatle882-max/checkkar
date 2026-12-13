@@ -6,7 +6,8 @@ from typing import Generator, Optional
 from urllib.parse import urlparse
 
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import BACKEND_DIR, Settings, get_settings
@@ -17,17 +18,27 @@ logger = get_logger("database")
 
 def build_engine(database_url: str) -> Engine:
     """Create a SQLAlchemy Engine tuned for SQLite (dev) or external SSL PostgreSQL (Neon/Supabase)."""
-    normalized = (database_url or "").strip()
+    normalized = (database_url or "").strip().replace("\r", "").replace("\n", "")
+    if normalized.startswith("DATABASE_URL="):
+        normalized = normalized[len("DATABASE_URL=") :].strip()
     if normalized.lower().startswith("psql "):
         normalized = normalized[5:].strip()
-    if len(normalized) >= 2 and normalized[0] == normalized[-1] and normalized[0] in ("'", '"'):
-        normalized = normalized[1:-1].strip()
+    normalized = normalized.strip("'\" ")
     if not normalized:
         raise ValueError("DATABASE_URL is empty. Configure a valid PostgreSQL or SQLite URI.")
     if normalized.startswith("postgres://"):
         normalized = "postgresql://" + normalized[len("postgres://") :]
     if normalized.startswith("postgresql://"):
         normalized = "postgresql+psycopg://" + normalized[len("postgresql://") :]
+
+    try:
+        make_url(normalized)
+    except ArgumentError as exc:
+        prefix = normalized.split("://", 1)[0][:24] if "://" in normalized else normalized[:16]
+        raise ValueError(
+            f"Invalid DATABASE_URL format (len={len(normalized)}, prefix='{prefix}', has_space={' ' in normalized}). "
+            "Value must be a plain URI like postgresql://user:pass@host/db?sslmode=require"
+        ) from exc
 
     if normalized.lower().startswith("sqlite"):
         return create_engine(
